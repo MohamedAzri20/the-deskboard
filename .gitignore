@@ -1,0 +1,26 @@
+# --- secrets: never upload these ---
+key.txt
+spotify_token.json
+spotify.json
+phone.json
+github.json
+alerts.json
+settings.json
+settings.tmp
+
+# --- personal data that stays on this laptop ---
+shortcuts.json
+playtime.json
+net_usage.json
+dashboard.log
+dashboard.pid
+app_installed.flag
+.installed*
+
+# --- big or rebuilt-automatically ---
+platform-tools/
+icons/
+_backups/
+_to_delete/
+__pycache__/
+*.pyc

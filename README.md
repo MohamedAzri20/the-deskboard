@@ -1,0 +1,131 @@
+# The DeskBoard
+
+Turn an old Android phone into a desk dashboard and remote control for your Windows laptop.
+
+The laptop runs a small Python server. The phone shows a full-screen web app over USB or Wi-Fi, with
+live stats, music, notifications, laptop controls, a touchpad and a tilt steering wheel for racing games.
+
+![Home](docs/home.jpg)
+
+*All screenshots use made-up sample data.*
+
+## Features
+
+| Page | What's on it |
+| --- | --- |
+| **Home** | Clock, date, weather, optional second clock, CPU / GPU / RAM / battery / network chips, music with album art, Windows notifications (clear one or all). While a game runs, the notifications card turns into **Game mode** (session time, CPU / GPU load and temps, RAM, ping). |
+| **Controls** | Volume, brightness, mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
+| **Touchpad** | Touchpad and keyboard for the laptop. |
+| **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch, Settings. |
+
+![Controls](docs/controls.jpg)
+![Tools](docs/tools.jpg)
+
+### Settings (on the phone)
+Show, hide and reorder pages and tools; hide cards and games; pick the weather city and °C / °F;
+Glass or Classic look; second clock; reduce motion; reset. Everything is saved on the laptop in
+`settings.json`.
+
+![Settings](docs/settings.jpg)
+
+### Steering wheel
+Tilt the phone like a wheel (uses the accelerometer, so no gyroscope needed). WASD + Space by default,
+keys changeable on the phone, sensitivity and response settings, Respawn button. Optional analog
+**Controller mode** (a virtual Xbox controller through ViGEmBus / `vgamepad`).
+
+![Steering wheel](docs/steering.jpg)
+
+### Internet health
+Ping, jitter and drops for the last 5 minutes, live speed, today's data, an on-demand speed test
+(Cloudflare, about 30 MB) and a check of the phone's own Wi-Fi signal.
+
+![Internet](docs/internet.jpg)
+
+## What you need
+- A Windows 10 or 11 laptop with **Python 3.10 or newer**
+- An Android phone with Chrome (an old one is fine)
+- A USB cable, and Android **platform-tools** (adb) from Google
+
+## Setup
+
+1. **Download** this repo (Code → Download ZIP) and unzip it somewhere simple, e.g. `C:\DeskBoard`.
+2. **Python**: if `python --version` doesn't work in Command Prompt, run
+   `winget install Python.Python.3.12`, then reopen Command Prompt.
+3. **adb**: download "SDK Platform-Tools for Windows" from Google's Android developer site and unzip it
+   so you have `C:\DeskBoard\platform-tools\adb.exe`.
+4. **Phone**: turn on Developer options (Settings → About phone → tap *Build number* 7 times), then turn
+   on **USB debugging** and **Stay awake**. Plug the phone in and allow the USB debugging prompt.
+5. **Start it**: double-click **Start Dashboard.bat**. The first time it installs the Python packages.
+   The dashboard then opens on the phone by itself.
+6. On the phone, use Chrome's menu → **Install app** so it opens full screen without the browser bar.
+
+Day to day:
+
+| File | Does |
+| --- | --- |
+| `Start Hidden.vbs` | Starts it in the background (no window) |
+| `Stop Dashboard.bat` | Stops it |
+| `Enable Autostart.vbs` / `Disable Autostart.vbs` | Start it hidden when you sign in to Windows, or stop doing that |
+| `dashboard.log` | What it's doing, if something doesn't work |
+
+### Wi-Fi
+Plug the phone in by USB once after each phone restart. The dashboard then switches on Wi-Fi mode and
+keeps working when you unplug it. Tip: reserve the phone's address in your router so it doesn't change.
+
+### Optional extras
+- **Temperatures**: run [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
+  as administrator and turn on *Options → Remote Web Server* (port 8085).
+- **Notifications**: Windows Settings → Privacy & security → Notifications → allow apps to access your notifications.
+- **App buttons and extra games**: edit `shortcuts.json` (created on first start), then restart. Each
+  button has a `name`, an `icon` (emoji) and a `target` (an app, a website, a link like `spotify:`, or
+  `startmenu:<Start menu name>`). Steam games are found automatically.
+- **Spotify extras** (like, shuffle, repeat; needs Premium): open `http://127.0.0.1:8765/spotify` on the laptop.
+- **GitHub card**: open `http://127.0.0.1:8765/github` on the laptop and paste a fine-grained token with
+  read-only *Metadata* access.
+- **Remote mode** (use it away from home): install [Tailscale](https://tailscale.com) on the laptop and on
+  the phone you carry, sign in with the same account, restart the dashboard, then switch on
+  *Settings → Laptop access → Remote mode*. Controls → Remote shows the link.
+- **Unlock alert**: Controls → Remote → Unlock alert, then subscribe to the shown topic in the free
+  [ntfy](https://ntfy.sh) app to get a notification whenever the laptop is unlocked.
+
+> **Smart App Control**: if it's on, Windows may block some packages (the music card and Controller
+> mode). Everything else still works.
+
+## Security
+Please read this. The dashboard can control your laptop, so treat it like a remote control you lock away.
+
+- **The key.** On first start the laptop creates a random key in `key.txt`. Every data and control request needs it. Anyone
+  who has the key *and* can reach the laptop can control it, so don't share the link or the key. To make a
+  new key, stop the dashboard, delete `key.txt` and start again.
+- **Who can connect.**
+  - USB: only the laptop itself (`127.0.0.1`).
+  - Wi-Fi: only the phone's own IP address.
+  - Remote mode: only devices on your Tailscale network, and only when switched on.
+- **Wi-Fi is not encrypted.** The Wi-Fi link is plain HTTP on your home network, so use it only on a
+  network you trust. Remote mode goes through Tailscale, which is encrypted.
+- **Laptop access.** Peek (see the screen), Sleep & Shut down and Remote mode start **off**. When they're
+  off, the laptop refuses them, not just the phone. They can only be switched on from the phone at home
+  (USB or Wi-Fi), never over Remote mode. Peek always shows a notice on the laptop screen.
+- **Browser attacks.** Requests from other websites are blocked (Origin check), and so is DNS rebinding
+  (Host check).
+- **Private files** (`key.txt`, `settings.json`, tokens, logs) are listed in `.gitignore`. Keep them out
+  of any fork.
+- **Unlock alerts** go through the public ntfy.sh server. The topic name is long and random, but anyone
+  who knows it can read those "unlocked" messages.
+- **LibreHardwareMonitor's** web server can be reached by other devices on your network. Block port 8085
+  in Windows Firewall if that matters to you.
+
+Found a security problem? Please open an issue without the details and ask for a private way to report it.
+
+## How it works
+- `server.py`: aiohttp server on the laptop. It reads stats (psutil, LibreHardwareMonitor), media and
+  notifications (WinRT), volume (pycaw), and sends keyboard and mouse input (SendInput). It manages adb
+  for USB and Wi-Fi.
+- `dashboard.html`: the whole phone app in one file. It polls `/api/state` every second, and only the
+  parts that changed are sent again. Touchpad and steering go over a WebSocket.
+- Built to be light: about 80–150 MB RAM and 0–2% CPU on the laptop, no GPU use. The glass look uses a
+  backdrop blurred once instead of a live blur, so it stays smooth on old phones. Phone input is ignored
+  while the laptop screen is off or the lid is closed.
+
+## License
+[MIT](LICENSE). Copyright © 2026 Mohamed Azri.

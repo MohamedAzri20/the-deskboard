@@ -1,0 +1,3282 @@
+"""
+The DeskBoard - laptop side.
+
+Runs on your Windows laptop and serves a live status page to your phone over Wi-Fi:
+  - CPU / RAM / disk / network / battery / uptime  (psutil)
+  - CPU & GPU temperature and GPU load            (LibreHardwareMonitor's web server)
+  - Now playing + play/pause/next/previous         (Windows media controls)
+  - Windows notifications                          (Windows notification listener)
+
+Every data source is optional: if one isn't available, the rest keeps working
+and the page shows what's missing.
+
+Run:  python server.py
+"""
+
+import asyncio
+import functools
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import psutil
+from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
+
+PORT = 8765
+# "127.0.0.1" = only this laptop (and the phone over USB) can reach the dashboard.
+# Change to "0.0.0.0" ONLY if you want to use the Wi-Fi link - that exposes it to your whole network.
+HOST = "127.0.0.1"
+# Direct Wi-Fi link (much faster than ADB over Wi-Fi). It serves ONLY the dashboard's /api/ data,
+# ONLY to the phone's own Wi-Fi address (phone.json), and every request still needs the key.
+LAN_TOUCHPAD_PORT = 8766
+REMOTE_PORT = 8767  # Remote mode: only on the Tailscale address, only for your own Tailscale devices
+PAGE_ORIGIN = f"http://localhost:{PORT}"  # the installed app's address; allowed to call the Wi-Fi link
+LHM_URL = "http://127.0.0.1:8085/data.json"   # LibreHardwareMonitor -> Options -> Remote Web Server
+HERE = Path(__file__).resolve().parent
+TOKEN_FILE = HERE / "key.txt"
+LOG_FILE = HERE / "dashboard.log"
+
+
+def log(msg):
+    """Print to the window and append to dashboard.log (so problems can be diagnosed later)."""
+    line = f"{datetime.now():%Y-%m-%d %H:%M:%S}  {msg}"
+    try:
+        print(line, flush=True)
+    except Exception:
+        pass  # no console when started hidden with pythonw
+    try:
+        with LOG_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception:
+        pass
+
+# ---------------------------------------------------------------- optional Windows APIs
+try:
+    from winrt.windows.media.control import (
+        GlobalSystemMediaTransportControlsSessionManager as MediaManager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
+    )
+    HAVE_MEDIA = True
+except Exception:
+    HAVE_MEDIA = False
+
+try:
+    from winrt.windows.storage.streams import DataReader
+    HAVE_ART = HAVE_MEDIA
+except Exception:
+    HAVE_ART = False
+
+# volume control (pycaw). winrt uses a multithreaded COM apartment, so tell comtypes to match.
+try:
+    import sys as _sys
+    _sys.coinit_flags = 0  # COINIT_MULTITHREADED - must be set before comtypes is imported
+    from pycaw.pycaw import AudioUtilities
+    HAVE_VOLUME = os.name == "nt"
+except Exception:
+    HAVE_VOLUME = False
+
+# current album art, served at /api/art (bytes never go into the JSON state)
+art = {"key": None, "version": 0, "bytes": None, "mime": "image/jpeg", "tries": 0, "last": 0.0}
+
+try:
+    from winrt.windows.ui.notifications import KnownNotificationBindings, NotificationKinds
+    from winrt.windows.ui.notifications.management import (
+        UserNotificationListener,
+        UserNotificationListenerAccessStatus,
+    )
+    HAVE_NOTIF = True
+except Exception:
+    HAVE_NOTIF = False
+
+
+state = {
+    "system": {},
+    "hw": {},
+    "media": None,
+    "notifications": [],
+    "volume": None,
+    "net": {"online": None, "ms": None},
+    "shortcuts": [],
+    "games": [],
+    "spotify": {"status": "not set up"},
+    "brightness": None,
+    "link": {"usb": False, "wifi": False},
+    "status": {
+        "temps": "starting",
+        "media": "ok" if HAVE_MEDIA else "not installed",
+        "notifications": "starting" if HAVE_NOTIF else "not installed",
+    },
+}
+
+
+# ---------------------------------------------------------------- lock state
+def is_locked():
+    """True while Windows shows the lock screen. The normal desktop can't be switched to while the
+    secure (lock) desktop is active - a standard, side-effect-free check. None if unknown."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        u32 = ctypes.windll.user32
+        u32.OpenDesktopW.restype = ctypes.c_void_p
+        u32.OpenDesktopW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
+        u32.SwitchDesktop.argtypes = [ctypes.c_void_p]
+        u32.CloseDesktop.argtypes = [ctypes.c_void_p]
+        desk = u32.OpenDesktopW("Default", 0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP
+        if not desk:
+            return True
+        try:
+            return not u32.SwitchDesktop(desk)
+        finally:
+            u32.CloseDesktop(desk)
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- screen + lid watcher
+# Windows tells registered windows when the display turns off/on/dims and when the lid opens/closes.
+# While the screen is off or the lid is closed, mouse/keyboard input from the phone is ignored, so the
+# dashboard never wakes the laptop by accident (that would drain the battery).
+display = {"state": None, "lid": None}  # state: 0 off, 1 on, 2 dimmed;  lid: 0 closed, 1 open
+
+
+def display_status():
+    st, lid = display["state"], display["lid"]
+    return {"screen": {0: "off", 1: "on", 2: "dimmed"}.get(st), "lid": {0: "closed", 1: "open"}.get(lid)}
+
+
+def screen_is_off():
+    return display["state"] == 0 or display["lid"] == 0
+
+
+def _watch_display():
+    import ctypes, uuid
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    LRESULT, WPARAM, LPARAM = ctypes.c_ssize_t, ctypes.c_size_t, ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_void_p, ctypes.c_uint, WPARAM, LPARAM)
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16), ("Data3", ctypes.c_uint16), ("Data4", ctypes.c_ubyte * 8)]
+
+    def make_guid(text):
+        u, g = uuid.UUID(text), GUID()
+        g.Data1, g.Data2, g.Data3 = u.fields[0], u.fields[1], u.fields[2]
+        g.Data4[:] = list(u.bytes[8:])
+        return g
+
+    class POWERBROADCAST_SETTING(ctypes.Structure):
+        _fields_ = [("PowerSetting", GUID), ("DataLength", ctypes.c_uint32), ("Data", ctypes.c_ubyte * 4)]
+
+    class WNDCLASSW(ctypes.Structure):
+        _fields_ = [("style", ctypes.c_uint), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", ctypes.c_void_p), ("hIcon", ctypes.c_void_p), ("hCursor", ctypes.c_void_p),
+                    ("hbrBackground", ctypes.c_void_p), ("lpszMenuName", ctypes.c_wchar_p), ("lpszClassName", ctypes.c_wchar_p)]
+
+    GUID_DISPLAY = make_guid("6FE69556-704A-47A0-8F24-C28D936FDA47")  # GUID_CONSOLE_DISPLAY_STATE
+    GUID_LID = make_guid("BA3E0F4D-B817-4094-A2D1-D56379E6A0F3")      # GUID_LIDSWITCH_STATE_CHANGE
+    disp_key, lid_key = bytes(GUID_DISPLAY), bytes(GUID_LID)
+
+    user32.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, WPARAM, LPARAM]
+    user32.DefWindowProcW.restype = LRESULT
+    kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+    user32.RegisterClassW.restype = ctypes.c_uint16
+    user32.CreateWindowExW.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_int,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    user32.CreateWindowExW.restype = ctypes.c_void_p
+    user32.RegisterPowerSettingNotification.argtypes = [ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.c_uint32]
+    user32.RegisterPowerSettingNotification.restype = ctypes.c_void_p
+    user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
+    user32.GetMessageW.restype = ctypes.c_int
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+    user32.DispatchMessageW.restype = LRESULT
+
+    def proc(hwnd, msg, wparam, lparam):
+        try:
+            if msg == 0x0218 and wparam == 0x8013 and lparam:  # WM_POWERBROADCAST / PBT_POWERSETTINGCHANGE
+                ps = ctypes.cast(lparam, ctypes.POINTER(POWERBROADCAST_SETTING)).contents
+                key, value = bytes(ps.PowerSetting), ps.Data[0]
+                if key == disp_key and display["state"] != value:
+                    display["state"] = value
+                    log(f"[screen] laptop screen is now {display_status()['screen']}")
+                elif key == lid_key and display["lid"] != value:
+                    display["lid"] = value
+                    log(f"[screen] laptop lid is now {display_status()['lid']}")
+                return 1
+        except Exception:
+            pass
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    callback = WNDPROC(proc)  # kept alive for the life of this thread
+    hinst = kernel32.GetModuleHandleW(None)
+    wc = WNDCLASSW()
+    wc.lpfnWndProc, wc.hInstance, wc.lpszClassName = callback, hinst, "DeskDashboardPowerWatch"
+    if not user32.RegisterClassW(ctypes.byref(wc)):
+        raise OSError(f"RegisterClass failed ({ctypes.get_last_error()})")
+    # a normal (never shown) window - message-only windows don't get these notifications reliably
+    hwnd = user32.CreateWindowExW(0, "DeskDashboardPowerWatch", "The DeskBoard power watch", 0, 0, 0, 0, 0, None, None, hinst, None)
+    if not hwnd:
+        raise OSError(f"CreateWindow failed ({ctypes.get_last_error()})")
+    for g in (GUID_DISPLAY, GUID_LID):
+        user32.RegisterPowerSettingNotification(hwnd, ctypes.byref(g), 0)  # Windows sends the current value straight away
+    msg = wintypes.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+
+
+def start_display_watch():
+    if os.name != "nt":
+        return
+    import threading
+
+    def run():
+        try:
+            _watch_display()
+        except Exception as exc:
+            log(f"[screen] watcher unavailable ({exc}) - input won't be blocked when the screen is off")
+    threading.Thread(target=run, name="display-watch", daemon=True).start()
+
+
+# ---------------------------------------------------------------- system stats
+async def system_loop():
+    psutil.cpu_percent(None)  # first call primes the counter
+    last_net = psutil.net_io_counters()
+    last_t = time.monotonic()
+    disk_path = os.environ.get("SystemDrive", "") + os.sep  # "C:\" on Windows, "/" elsewhere
+
+    while True:
+        await asyncio.sleep(1)
+        now = time.monotonic()
+        dt = max(now - last_t, 0.001)
+        net = psutil.net_io_counters()
+        vm = psutil.virtual_memory()
+
+        try:
+            disk = psutil.disk_usage(disk_path)
+            disk_pct, disk_free = disk.percent, disk.free
+        except Exception:
+            disk_pct = disk_free = None
+
+        try:
+            bat = psutil.sensors_battery()
+        except Exception:
+            bat = None
+
+        state["system"] = {
+            "cpu": psutil.cpu_percent(None),
+            "ram_pct": vm.percent,
+            "ram_used": vm.used,
+            "ram_total": vm.total,
+            "disk_pct": disk_pct,
+            "disk_free": disk_free,
+            "down": (net.bytes_recv - last_net.bytes_recv) / dt,
+            "up": (net.bytes_sent - last_net.bytes_sent) / dt,
+            "battery": round(bat.percent) if bat else None,
+            "charging": bool(bat.power_plugged) if bat else None,
+            "uptime": time.time() - psutil.boot_time(),
+            "locked": is_locked(),
+        }
+        last_net, last_t = net, now
+
+
+# ---------------------------------------------------------------- temperatures (LibreHardwareMonitor)
+def _num(value):
+    """'52.0 °C' / '52,0 °C' / '12.3 %' -> 52.0 / 12.3"""
+    try:
+        return float(str(value).split()[0].replace(",", "."))
+    except (ValueError, IndexError):
+        return None
+
+
+def _hw_kind(text, img):
+    t, i = text.lower(), img.lower()
+    if "cpu" in i:
+        return "cpu"
+    if any(x in i for x in ("nvidia", "ati", "amd", "gpu", "intel")):
+        return "gpu"
+    if any(x in t for x in ("geforce", "radeon", "graphics", "arc ")):
+        return "gpu"
+    if any(x in t for x in ("ryzen", "core i", "core ultra", "processor", "cpu")):
+        return "cpu"
+    return "other"
+
+
+def _gpu_rank(text, img):
+    """Prefer a dedicated GPU over integrated graphics."""
+    s = (text + " " + img).lower()
+    return 0 if any(x in s for x in ("nvidia", "geforce", "radeon", "ati")) else 1
+
+
+def parse_lhm(root):
+    sensors = []  # (kind, gpu_rank, hw_name, group, sensor_name, value)
+
+    def walk(node, path):
+        kids = node.get("Children") or []
+        if not kids and len(path) >= 3:
+            hw, group = path[2], path[-1]
+            text, img = hw.get("Text", ""), hw.get("ImageURL", "")
+            sensors.append((
+                _hw_kind(text, img), _gpu_rank(text, img), text,
+                group.get("Text", "").lower(), node.get("Text", "").lower(), _num(node.get("Value")),
+            ))
+        for kid in kids:
+            walk(kid, path + [node])
+
+    walk(root, [])
+    sensors.sort(key=lambda s: s[1])  # dedicated GPU first
+
+    def pick(kind, group, prefs):
+        cands = [(name, val) for k, _, _, g, name, val in sensors if k == kind and g == group and val is not None]
+        for pref in prefs:
+            for name, val in cands:
+                if name.startswith(pref):
+                    return val
+        if not cands:
+            return None
+        return max(v for _, v in cands) if group == "temperatures" else cands[0][1]
+
+    def name_of(kind):
+        return next((hw for k, _, hw, *_ in sensors if k == kind), None)
+
+    return {
+        "cpu_temp": pick("cpu", "temperatures", ("cpu package", "core (tctl/tdie)", "core max", "core average")),
+        "gpu_temp": pick("gpu", "temperatures", ("gpu core", "gpu hot spot")),
+        "gpu_load": pick("gpu", "load", ("gpu core", "d3d 3d")),
+        "cpu_name": name_of("cpu"),
+        "gpu_name": name_of("gpu"),
+    }
+
+
+async def lhm_loop():
+    async with ClientSession(timeout=ClientTimeout(total=1.5)) as http:
+        while True:
+            try:
+                async with http.get(LHM_URL) as resp:
+                    data = await resp.json(content_type=None)
+                state["hw"] = parse_lhm(data)
+                state["status"]["temps"] = "ok"
+            except Exception:
+                state["hw"] = {}
+                state["status"]["temps"] = "LibreHardwareMonitor not running"
+            await asyncio.sleep(2)
+
+
+# ---------------------------------------------------------------- now playing
+KNOWN_APPS = {
+    "spotify": "Spotify", "chrome": "Chrome", "msedge": "Edge", "firefox": "Firefox",
+    "308046b0af4a39cb": "Firefox", "brave": "Brave", "opera": "Opera", "vlc": "VLC",
+    "zunemusic": "Media Player", "microsoft.media.player": "Media Player", "applemusic": "Apple Music",
+}
+
+
+def _app_name(aumid):
+    raw = (aumid or "").lower()
+    for key, name in KNOWN_APPS.items():
+        if key in raw:
+            return name
+    tail = (aumid or "").split("!")[-1]
+    return tail[:-4] if tail.lower().endswith(".exe") else (tail or "Media")
+
+
+def _sniff_mime(data):
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "application/octet-stream"
+
+
+async def read_thumbnail(props):
+    ref = props.thumbnail
+    if ref is None:
+        return None
+    stream = await ref.open_read_async()
+    try:
+        size = int(stream.size)
+        if not 0 < size <= 8_000_000:
+            return None
+        reader = DataReader(stream.get_input_stream_at(0))
+        await reader.load_async(size)
+        buf = bytearray(size)
+        reader.read_bytes(buf)
+        return bytes(buf)
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
+
+
+async def update_art(props, track_key):
+    """Fetch art when the track changes. Apps often publish the art a moment after the
+    title, so retry a few times while it's still missing."""
+    if not HAVE_ART:
+        return
+    if track_key != art["key"]:
+        art.update(key=track_key, bytes=None, tries=0, last=0.0)
+        art["version"] += 1
+    if art["bytes"] is not None:
+        return
+    # some apps (Spotify) publish the artwork late: try every second for 10 s, then every 5 s
+    gap = 1 if art["tries"] < 10 else 5
+    if time.monotonic() - art.get("last", 0.0) < gap:
+        return
+    art["last"] = time.monotonic()
+    art["tries"] += 1
+    try:
+        data = await read_thumbnail(props)
+        problem = None if data else ("app gave no artwork" if props.thumbnail is None else "artwork was empty")
+    except Exception as exc:
+        data, problem = None, f"{type(exc).__name__}: {exc}"
+    if data:
+        art["bytes"], art["mime"] = data, _sniff_mime(data)
+        art["version"] += 1
+        log(f"[art] got {len(data)} bytes ({art['mime']}) for '{track_key[1]}'")
+    elif art["tries"] in (1, 10, 30):
+        log(f"[art] try {art['tries']} for '{track_key[1]}': {problem}")
+
+
+async def read_media(manager):
+    session = manager.get_current_session()
+    if session is None:
+        return None
+
+    props = await session.try_get_media_properties_async()
+    info = session.get_playback_info()
+    playing = info.playback_status == PlaybackStatus.PLAYING
+
+    pos = dur = None
+    try:
+        tl = session.get_timeline_properties()
+        dur = (tl.end_time - tl.start_time).total_seconds()
+        pos = tl.position.total_seconds()
+        if playing:
+            updated = tl.last_updated_time
+            if updated.tzinfo is None:
+                updated = updated.replace(tzinfo=timezone.utc)
+            elapsed = (datetime.now(timezone.utc) - updated).total_seconds()
+            if 0 <= elapsed < 3600:  # ignore apps that never set this
+                pos += elapsed
+        if dur <= 0:
+            pos = dur = None
+        else:
+            pos = max(0.0, min(pos, dur))
+    except Exception:
+        pos = dur = None
+
+    app_name = _app_name(session.source_app_user_model_id)
+    await update_art(props, (app_name, props.title, props.artist))
+
+    return {
+        "title": props.title or "",
+        "artist": props.artist or "",
+        "album": props.album_title or "",
+        "art": art["version"] if art["bytes"] else None,
+        "app": app_name,
+        "playing": playing,
+        "position": pos,
+        "duration": dur,
+    }
+
+
+async def media_loop():
+    if not HAVE_MEDIA:
+        return
+    manager = None
+    while True:
+        try:
+            if manager is None:
+                manager = await MediaManager.request_async()
+            state["media"] = await read_media(manager)
+            state["status"]["media"] = "ok"
+        except Exception:
+            state["media"] = None
+            state["status"]["media"] = "error reading media"
+            manager = None
+        await asyncio.sleep(1)
+
+
+# ---------------------------------------------------------------- notifications
+def _toast_texts(item):
+    try:
+        binding_name = KnownNotificationBindings.toast_generic
+    except Exception:
+        binding_name = "ToastGeneric"
+    try:
+        binding = item.notification.visual.get_binding(binding_name)
+        return [t.text for t in binding.get_text_elements()] if binding else []
+    except Exception:
+        return []
+
+
+NOTIF = {"listener": None}
+
+
+async def api_notif_clear(request):
+    """Clear one notification (or all of them) - from the phone list AND from Windows' notification centre."""
+    listener = NOTIF["listener"]
+    if listener is None:
+        return web.json_response({"ok": False, "error": "Notifications aren't available"}, status=409)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        if body.get("all"):
+            listener.clear_notifications()
+            state["notifications"] = []
+            log("[notifications] cleared all")
+        else:
+            nid = int(body.get("id"))
+            listener.remove_notification(nid)
+            state["notifications"] = [n for n in state.get("notifications") or [] if n.get("id") != nid]
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "Unknown notification"}, status=400)
+    except Exception as exc:
+        log(f"[notifications] couldn't clear: {exc}")
+        return web.json_response({"ok": False, "error": "Windows didn't allow that"}, status=500)
+    return web.json_response({"ok": True})
+
+
+async def notif_loop():
+    if not HAVE_NOTIF:
+        return
+    try:
+        listener = UserNotificationListener.current
+        access = await listener.request_access_async()
+    except Exception:
+        state["status"]["notifications"] = "not supported on this PC"
+        return
+    if access != UserNotificationListenerAccessStatus.ALLOWED:
+        state["status"]["notifications"] = "access denied in Windows settings"
+        return
+
+    state["status"]["notifications"] = "ok"
+    NOTIF["listener"] = listener
+    while True:
+        try:
+            items = await listener.get_notifications_async(NotificationKinds.TOAST)
+            out = []
+            for item in items:
+                try:
+                    app = item.app_info.display_info.display_name
+                except Exception:
+                    app = "Notification"
+                texts = _toast_texts(item)
+                try:
+                    ts = item.creation_time.timestamp()
+                except Exception:
+                    ts = time.time()
+                out.append({
+                    "id": item.id,
+                    "app": app,
+                    "title": texts[0] if texts else "",
+                    "body": " ".join(texts[1:3]),
+                    "full": "\n".join(texts[1:])[:2000],  # whole message, shown when you open it on the phone
+                    "time": ts,
+                })
+            out.sort(key=lambda n: n["time"], reverse=True)
+            state["notifications"] = out[:8]
+        except Exception:
+            pass
+        await asyncio.sleep(3)
+
+
+# ---------------------------------------------------------------- laptop controls
+SHORTCUTS_FILE = HERE / "shortcuts.json"
+DEFAULT_CONFIG = {
+    "buttons": [
+        {"name": "Spotify", "icon": "\U0001F3B5", "target": "spotify:"},
+        {"name": "Steam", "icon": "\U0001F3AE", "target": "steam://open/main"},
+        {"name": "Games", "icon": "\U0001F579\uFE0F", "target": "games:"},
+        {"name": "VLC", "icon": "\U0001F3AC", "target": "startmenu:VLC media player"},
+        {"name": "Task Manager", "icon": "\U0001F4CA", "target": "taskmgr.exe"},
+        {"name": "Settings", "icon": "\u2699\uFE0F", "target": "ms-settings:"},
+    ],
+    # games that aren't on Steam (Steam games are found automatically)
+    # e.g. {"name": "Minecraft", "src": "Minecraft Launcher", "target": "startmenu:Minecraft Launcher"}
+    "extra_games": [],
+}
+
+
+def load_config():
+    """shortcuts.json in this folder - edit it to change the buttons on the Controls page."""
+    if not SHORTCUTS_FILE.exists():
+        SHORTCUTS_FILE.write_text(json.dumps(DEFAULT_CONFIG, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        data = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8"))
+    except Exception as exc:
+        log(f"[shortcuts] shortcuts.json is not valid JSON ({exc}) - using defaults")
+        data = DEFAULT_CONFIG
+    if isinstance(data, list):  # older format: just a list of buttons
+        data = {"buttons": data, "extra_games": []}
+    ok = lambda i: isinstance(i, dict) and i.get("name") and i.get("target")
+    return ([i for i in data.get("buttons", []) if ok(i)][:12],
+            [i for i in data.get("extra_games", []) if ok(i)][:20])
+
+
+def load_shortcuts():
+    return load_config()[0]
+
+
+# ---- finding apps and games on this laptop
+def _start_menu_dirs():
+    dirs = [Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+            Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "Microsoft/Windows/Start Menu/Programs",
+            Path.home() / "Desktop", Path(os.environ.get("PUBLIC", "C:/Users/Public")) / "Desktop"]
+    return [d for d in dirs if d.is_dir()]
+
+
+def find_start_menu(name):
+    """Find a Start-menu or desktop shortcut whose name contains `name` (exact name preferred)."""
+    want = name.lower()
+    best = None
+    for d in _start_menu_dirs():
+        for lnk in d.rglob("*.lnk"):
+            stem = lnk.stem.lower()
+            if stem == want:
+                return str(lnk)
+            if want in stem and "uninstall" not in stem and best is None:
+                best = str(lnk)
+    return best
+
+
+def resolve_target(target):
+    if target.startswith("startmenu:"):
+        found = find_start_menu(target.split(":", 1)[1].strip())
+        if not found:
+            raise FileNotFoundError(f"no Start menu shortcut named '{target.split(':', 1)[1].strip()}'")
+        return found
+    return target
+
+
+STEAM_SKIP = {"228980"}  # Steamworks Common Redistributables
+
+
+def steam_games(roots=None):
+    """Installed Steam games, read from Steam's library files (no Steam login needed)."""
+    if roots is not None:
+        return _scan_steam(roots)
+    roots = []
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            roots.append(Path(winreg.QueryValueEx(k, "SteamPath")[0]))
+    except Exception:
+        pass
+    roots += [Path("C:/Program Files (x86)/Steam"), Path("C:/Program Files/Steam")]
+    return _scan_steam(roots)
+
+
+def _scan_steam(roots):
+    libraries, main_root = [], None
+    for root in roots:
+        vdf = root / "steamapps" / "libraryfolders.vdf"
+        if vdf.is_file():
+            main_root = root  # art for every game lives in the main Steam folder, whatever drive the game is on
+            libraries.append(root / "steamapps")
+            for m in re.finditer(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="replace")):
+                libraries.append(Path(m.group(1).replace("\\\\", "\\")) / "steamapps")
+            break
+    games, seen = [], set()
+    for lib in libraries:
+        if not lib.is_dir():
+            continue
+        for acf in lib.glob("appmanifest_*.acf"):
+            text = acf.read_text(encoding="utf-8", errors="replace")
+            appid = re.search(r'"appid"\s+"(\d+)"', text)
+            name = re.search(r'"name"\s+"([^"]+)"', text)
+            idir = re.search(r'"installdir"\s+"([^"]+)"', text)
+            if not (appid and name) or appid.group(1) in seen or appid.group(1) in STEAM_SKIP:
+                continue
+            if re.search(r"redistributable|proton|steam linux runtime|steamvr", name.group(1), re.I):
+                continue
+            seen.add(appid.group(1))
+            games.append({"name": name.group(1), "target": f"steam://rungameid/{appid.group(1)}", "src": "Steam",
+                          "appid": appid.group(1), "steam_root": str(main_root),
+                          "dir": str(lib / "common" / idir.group(1)) if idir else None})
+    return sorted(games, key=lambda g: g["name"].lower())
+
+
+def all_games():
+    games = steam_games() if os.name == "nt" else []
+    have = {g["name"].lower() for g in games}
+    for extra in load_config()[1]:
+        short = extra["name"].lower().split(" (")[0]
+        if any(short in h or h in short for h in have):
+            continue  # already found on Steam
+        try:
+            resolve_target(extra["target"])
+        except Exception:
+            continue  # not installed - don't show a dead button
+        proc = (extra.get("process") or "").lower() or None  # optional exe name, for Now playing
+        if not proc and "minecraft" in extra["name"].lower():
+            proc = "javaw.exe"  # Java Minecraft runs as javaw.exe (any other Java app would also count)
+        games.append({"name": extra["name"], "target": extra["target"], "src": extra.get("src", "PC"), "process": proc})
+    return games
+
+
+GAMES = []  # full entries incl. targets; the phone only gets names
+_speakers = None
+
+
+def _endpoint():
+    global _speakers
+    if _speakers is None:
+        _speakers = AudioUtilities.GetSpeakers()
+    return _speakers.EndpointVolume
+
+
+def read_volume():
+    if not HAVE_VOLUME:
+        return None
+    global _speakers
+    try:
+        ep = _endpoint()
+        return {"level": round(ep.GetMasterVolumeLevelScalar() * 100), "muted": bool(ep.GetMute())}
+    except Exception:
+        _speakers = None  # default device changed (e.g. headphones) - reconnect next time
+        return None
+
+
+def set_volume(level=None, mute=None):
+    ep = _endpoint()
+    if level is not None:
+        ep.SetMasterVolumeLevelScalar(max(0.0, min(1.0, level / 100)), None)
+    if mute is not None:
+        ep.SetMute(bool(mute), None)
+
+
+MIC = {"want_muted": None, "count": 0}  # what you last chose on the phone; a mic plugged in later gets the same
+
+
+def _mic_endpoints():
+    """IAudioEndpointVolume for every ACTIVE recording device (built-in mic, headset, webcam...)."""
+    from ctypes import POINTER, cast
+    import comtypes
+    from comtypes import CLSCTX_ALL
+    try:
+        from pycaw.pycaw import IAudioEndpointVolume, IMMDeviceEnumerator
+    except ImportError:
+        from pycaw.api.endpointvolume import IAudioEndpointVolume
+        from pycaw.api.mmdeviceapi import IMMDeviceEnumerator
+    enum = comtypes.CoCreateInstance(comtypes.GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"),  # MMDeviceEnumerator
+                                     IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+    coll = enum.EnumAudioEndpoints(1, 1)  # eCapture, DEVICE_STATE_ACTIVE
+    eps = []
+    for i in range(coll.GetCount()):
+        try:
+            dev = coll.Item(i)
+            eps.append(cast(dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None), POINTER(IAudioEndpointVolume)))
+        except Exception:
+            pass
+    return eps
+
+
+def read_mic():
+    """muted = every mic is muted. If you muted from the phone and a new mic shows up unmuted, mute it too."""
+    if not HAVE_VOLUME:
+        return None
+    try:
+        eps = _mic_endpoints()
+        if not eps:
+            return {"muted": False, "count": 0}
+        states = [bool(ep.GetMute()) for ep in eps]
+        grew = MIC["count"] > 0 and len(eps) > MIC["count"]
+        MIC["count"] = len(eps)
+        if MIC["want_muted"] and not all(states):
+            if grew:  # a new mic (headset, webcam) was plugged in while you had muted from the phone
+                for ep, m in zip(eps, states):
+                    if not m:
+                        ep.SetMute(True, None)
+                log("[control] new mic plugged in - muted it too")
+                states = [True] * len(eps)
+            else:  # you unmuted it somewhere else (Windows, Teams...) - respect that
+                MIC["want_muted"] = False
+        return {"muted": all(states), "count": len(eps)}
+    except Exception:
+        return None
+
+
+async def api_mic(request):
+    """Mute / unmute ALL microphones together (so a headset mic can't slip through)."""
+    if not HAVE_VOLUME:
+        return web.json_response({"ok": False, "error": "pycaw not installed"}, status=503)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        eps = _mic_endpoints()
+        if not eps:
+            return web.json_response({"ok": False, "error": "No microphone found"}, status=404)
+        now_all = all(bool(ep.GetMute()) for ep in eps)
+        mute = (not now_all) if body.get("muted") is None else bool(body["muted"])
+        for ep in eps:
+            ep.SetMute(mute, None)
+        MIC["want_muted"] = mute
+        state["mic"] = read_mic()
+        log(f"[control] {len(eps)} mic(s) {'muted' if mute else 'unmuted'}")
+        return web.json_response({"ok": True, "muted": mute, "count": len(eps)})
+    except Exception as exc:
+        log(f"[control] mic failed: {exc}")
+        return web.json_response({"ok": False, "error": "Couldn't change the mic"}, status=500)
+
+
+def _press(*vks):
+    """Press and release keys (e.g. Win + PrintScreen) using the Windows keyboard API."""
+    import ctypes
+    user32 = ctypes.windll.user32
+    for vk in vks:
+        user32.keybd_event(vk, 0, 0, 0)
+    for vk in reversed(vks):
+        user32.keybd_event(vk, 0, 2, 0)  # KEYEVENTF_KEYUP
+
+
+def do_action(name):
+    import ctypes
+    user32 = ctypes.windll.user32
+    if name == "lock":
+        user32.LockWorkStation()
+    elif name == "screen_off":
+        user32.PostMessageW(0xFFFF, 0x0112, 0xF170, 2)  # broadcast: monitor power off
+    elif name == "screen_on":
+        if display["lid"] == 0:
+            raise RuntimeError("The laptop lid is closed")
+        mouse_move(1, 0)
+        mouse_move(-1, 0)  # any input wakes the display
+    elif name == "screenshot":
+        if screen_is_off():
+            raise RuntimeError("The laptop screen is off - wake it first")
+        _press(0x5B, 0x2C)  # Win + PrintScreen -> saved to Pictures\Screenshots
+    elif name == "mute":
+        if HAVE_VOLUME:
+            set_volume(mute=not _endpoint().GetMute())
+        else:
+            _press(0xAD)
+    elif name in ("vol_up", "vol_down"):
+        if HAVE_VOLUME:  # change the level directly - a volume key press would wake a sleeping screen
+            level = round(_endpoint().GetMasterVolumeLevelScalar() * 100) + (5 if name == "vol_up" else -5)
+            set_volume(level=level)
+        elif screen_is_off():
+            raise RuntimeError("The laptop screen is off - wake it first")
+        else:
+            _press(0xAF if name == "vol_up" else 0xAE)
+    else:
+        raise ValueError("unknown action")
+
+
+# ---- real icons: pulled from the programs on this laptop, cached in the icons folder
+ICON_DIR = HERE / "icons"
+
+
+def _run_ps(command):
+    import subprocess
+    flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True,
+                         text=True, timeout=15, creationflags=flags)
+    return out.stdout.strip()
+
+
+def lnk_target(lnk):
+    safe = str(lnk).replace("'", "''")
+    return _run_ps(f"(New-Object -ComObject WScript.Shell).CreateShortcut('{safe}').TargetPath") or None
+
+
+def _steam_root():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            return Path(winreg.QueryValueEx(k, "SteamPath")[0])
+    except Exception:
+        return None
+
+
+KNOWN_EXES = {
+    "spotify:": lambda: [Path(os.environ.get("APPDATA", "")) / "Spotify" / "Spotify.exe"],
+    "steam://": lambda: [p / "steam.exe" for p in (_steam_root(), Path("C:/Program Files (x86)/Steam")) if p],
+}
+
+
+def exe_for(target):
+    """Best guess at the program file behind a shortcut target, for its icon."""
+    for prefix, paths in KNOWN_EXES.items():
+        if target.startswith(prefix):
+            return next((str(p) for p in paths() if p.is_file()), None)
+    if target.startswith("startmenu:"):
+        lnk = find_start_menu(target.split(":", 1)[1].strip())
+        return lnk_target(lnk) if lnk else None
+    if target.lower().endswith(".lnk"):
+        return lnk_target(target)
+    if target.lower().endswith(".exe"):
+        return target if Path(target).is_file() else shutil.which(target)
+    return None
+
+
+def exe_icon_png(exe, out):
+    from icoextract import IconExtractor
+    from PIL import Image
+    im = Image.open(IconExtractor(exe).get_icon(num=0))
+    sizes = im.info.get("sizes") or {im.size}
+    im.size = max(sizes)  # the ICO holds several sizes; take the sharpest
+    im = im.convert("RGBA")
+    if im.width > 128:
+        im = im.resize((128, 128), Image.LANCZOS)
+    im.save(out, "PNG")
+
+
+def steam_art(game):
+    """Steam keeps banner art for every installed game in appcache/librarycache."""
+    root = Path(game.get("steam_root", ""))
+    lc, appid = root / "appcache" / "librarycache", game.get("appid")
+    if not (appid and lc.is_dir()):
+        return None
+    for name in (f"{appid}_header.jpg", f"{appid}_library_hero.jpg", f"{appid}_library_600x900.jpg"):
+        if (lc / name).is_file():
+            return lc / name
+    folder = lc / appid  # newer Steam layout: one folder per game
+    if folder.is_dir():
+        for pattern in ("header.jpg", "library_header.jpg", "library_hero.jpg", "library_600x900.jpg"):
+            hits = list(folder.rglob(pattern))
+            if hits:
+                return hits[0]
+        jpgs = sorted(folder.rglob("*.jpg"), key=lambda f: f.stat().st_size, reverse=True)
+        if jpgs:
+            return jpgs[0]
+    return None
+
+
+def _slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "x"
+
+
+def build_icons(buttons, games):
+    """Returns ({button index: file}, {game index: file}). Failures just keep the emoji/letter."""
+    ICON_DIR.mkdir(exist_ok=True)
+    btn_icons, game_icons = {}, {}
+    for i, b in enumerate(buttons):
+        out = ICON_DIR / f"btn-{_slug(b['name'])}.png"
+        try:
+            if b.get("icon_file") and Path(b["icon_file"]).is_file():
+                btn_icons[i] = Path(b["icon_file"])
+                continue
+            if not out.is_file():
+                exe = exe_for(b["target"])
+                if not exe:
+                    continue
+                exe_icon_png(exe, out)
+            btn_icons[i] = out
+        except Exception as exc:
+            log(f"[icons] {b['name']}: no icon ({type(exc).__name__}: {exc})")
+    for i, g in enumerate(games):
+        try:
+            if g.get("appid"):
+                art = steam_art(g)
+                if art:
+                    game_icons[i] = art
+                continue
+            out = ICON_DIR / f"game-{_slug(g['name'])}.png"
+            if not out.is_file():
+                exe = exe_for(g["target"])
+                if not exe:
+                    continue
+                exe_icon_png(exe, out)
+            game_icons[i] = out
+        except Exception as exc:
+            log(f"[icons] {g['name']}: no icon ({type(exc).__name__}: {exc})")
+    return btn_icons, game_icons
+
+
+ICONS = {"btn": {}, "game": {}}
+
+
+async def controls_loop():
+    state["shortcuts"] = [{"name": i["name"], "icon": i.get("icon", ""), "games": i["target"] == "games:"}
+                          for i in load_shortcuts()]
+    try:
+        games = await asyncio.get_running_loop().run_in_executor(None, all_games)
+    except Exception as exc:
+        games = []
+        log(f"[games] could not read games: {exc}")
+    state["games"] = [{"name": g["name"], "src": g["src"]} for g in games]
+    GAMES[:] = games
+    log(f"[games] found {len(games)}: " + ", ".join(g["name"] for g in games))
+    if os.name == "nt":
+        try:
+            btn_icons, game_icons = await asyncio.get_running_loop().run_in_executor(
+                None, build_icons, load_shortcuts(), games)
+            ICONS["btn"], ICONS["game"] = btn_icons, game_icons
+            stamp = int(time.time())
+            for i, item in enumerate(state["shortcuts"]):
+                if i in btn_icons:
+                    item["img"] = f"/api/icon/btn/{i}?v={stamp}"
+            for i, item in enumerate(state["games"]):
+                if i in game_icons:
+                    item["img"] = f"/api/icon/game/{i}?v={stamp}"
+                    item["banner"] = games[i].get("appid") is not None
+            log(f"[icons] {len(btn_icons)} app icons, {len(game_icons)} game images")
+        except Exception as exc:
+            log(f"[icons] failed: {exc}")
+    state["status"]["volume"] = "ok" if HAVE_VOLUME else "pycaw not installed (buttons still work)"
+    while True:
+        state["volume"] = read_volume()
+        state["mic"] = read_mic()
+        await asyncio.sleep(1)
+
+
+NET_FILE = HERE / "net_usage.json"
+NET = {"samples": [], "io": None, "rate": (0.0, 0.0), "day": None, "down": 0, "up": 0, "saved": 0.0}
+
+
+def _load_net_usage():
+    try:
+        d = json.loads(NET_FILE.read_text(encoding="utf-8"))
+        if d.get("day") == time.strftime("%Y-%m-%d"):
+            NET.update(day=d["day"], down=int(d["down"]), up=int(d["up"]))
+    except Exception:
+        pass
+
+
+def _count_usage():
+    """Today's download/upload on the laptop (all apps), from the network counters."""
+    io = psutil.net_io_counters()
+    now, today = time.monotonic(), time.strftime("%Y-%m-%d")
+    if NET["day"] != today:
+        NET.update(day=today, down=0, up=0)
+    if NET["io"] is not None:
+        t0, r0, s0 = NET["io"]
+        dr, ds = io.bytes_recv - r0, io.bytes_sent - s0
+        if dr >= 0 and ds >= 0:  # counters reset after sleep/restart -> skip that tick
+            NET["down"] += dr
+            NET["up"] += ds
+            NET["rate"] = (dr / max(now - t0, 0.5), ds / max(now - t0, 0.5))
+    NET["io"] = (now, io.bytes_recv, io.bytes_sent)
+    if now - NET["saved"] > 60:
+        NET["saved"] = now
+        try:
+            NET_FILE.write_text(json.dumps({"day": NET["day"], "down": NET["down"], "up": NET["up"]}), encoding="utf-8")
+        except Exception:
+            pass
+
+
+async def net_loop():
+    """Internet health: a tiny check every 3 s (about 1 KB/min). Ping, jitter and loss over the last 5 minutes."""
+    _load_net_usage()
+    async with ClientSession(timeout=ClientTimeout(total=3)) as http:
+        while True:
+            start = time.monotonic()
+            ms = None
+            try:
+                async with http.get("http://www.gstatic.com/generate_204") as resp:
+                    if resp.status in (200, 204):
+                        ms = round((time.monotonic() - start) * 1000)
+            except Exception:
+                pass
+            samples = NET["samples"]
+            samples.append(ms)
+            del samples[:-100]
+            ok = [x for x in samples if x is not None]
+            jitter = (sum(abs(a - b) for a, b in zip(ok, ok[1:])) / (len(ok) - 1)) if len(ok) > 1 else None
+            try:
+                _count_usage()
+            except Exception:
+                pass
+            state["net"] = {"online": ms is not None, "ms": ms,
+                            "avg": round(sum(ok) / len(ok)) if ok else None,
+                            "jitter": round(jitter) if jitter is not None else None,
+                            "loss": round(100 * (len(samples) - len(ok)) / len(samples), 1),
+                            "history": samples[-60:],
+                            "rate": [round(NET["rate"][0]), round(NET["rate"][1])],
+                            "today": [NET["down"], NET["up"]],
+                            "speed": SPEED}
+            await asyncio.sleep(max(0.2, 3 - (time.monotonic() - start)))
+
+
+SPEED = {"running": False, "down": None, "up": None, "ms": None, "at": None, "error": None, "phase": None}
+
+
+async def _speedtest():
+    """Download ~25 MB and upload ~5 MB to Cloudflare's speed test (free, no account). Uses ~30 MB of data."""
+    SPEED.update(running=True, error=None, phase="download")
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=40)) as http:
+            t0 = time.monotonic()
+            got = 0
+            async with http.get("https://speed.cloudflare.com/__down", params={"bytes": 25_000_000}) as resp:
+                async for chunk in resp.content.iter_chunked(65536):
+                    got += len(chunk)
+            down = got * 8 / (time.monotonic() - t0) / 1e6
+            SPEED.update(down=round(down, 1), phase="upload")
+            data = os.urandom(5_000_000)
+            t0 = time.monotonic()
+            async with http.post("https://speed.cloudflare.com/__up", data=data) as resp:
+                await resp.read()
+            up = len(data) * 8 / (time.monotonic() - t0) / 1e6
+            SPEED.update(up=round(up, 1), ms=state.get("net", {}).get("avg"), at=time.time())
+            log(f"[speed] down {down:.1f} Mbps, up {up:.1f} Mbps")
+    except Exception as exc:
+        SPEED["error"] = "Speed test failed - check the connection"
+        log(f"[speed] failed: {exc.__class__.__name__}")
+    finally:
+        SPEED.update(running=False, phase=None)
+
+
+async def api_speedtest(request):
+    if SPEED["running"]:
+        return web.json_response({"ok": False, "error": "Already running"}, status=409)
+    asyncio.create_task(_speedtest())
+    return web.json_response({"ok": True})
+
+
+# ---------------------------------------------------------------- now playing: which game is running + play time
+PLAY_FILE = HERE / "playtime.json"
+PLAY = {"cur": None, "tick": None, "totals": None, "saved": 0.0}
+
+
+def _load_play():
+    try:
+        PLAY["totals"] = json.loads(PLAY_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        PLAY["totals"] = {}
+
+
+def _save_play():
+    try:
+        PLAY_FILE.write_text(json.dumps(PLAY["totals"], indent=1, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _detect_game():
+    """Index in GAMES of the game that's running, or None. Steam games: any process inside the game's folder.
+    While a game runs, only that one process is checked (cheap), not every process on the laptop."""
+    cur = PLAY["cur"]
+    if cur and cur.get("pid"):
+        try:
+            p = psutil.Process(cur["pid"])
+            if p.is_running() and p.create_time() == cur.get("ctime"):
+                return cur["idx"]
+        except (psutil.Error, OSError):
+            pass
+    found = _scan_for_game()
+    return found
+
+
+def _scan_for_game():
+    dirs = [(i, g["dir"].lower().rstrip("\\/") + os.sep) for i, g in enumerate(GAMES) if g.get("dir")]
+    procs = {g["process"]: i for i, g in enumerate(GAMES) if g.get("process")}
+    for p in psutil.process_iter():
+        try:
+            name = p.name().lower()
+            if name in procs:
+                _remember_pid(p)
+                return procs[name]
+            if not dirs or name in PROTECTED_PROCS:
+                continue
+            exe = (p.exe() or "").lower()
+        except (psutil.Error, OSError):
+            continue
+        for i, d in dirs:
+            if exe.startswith(d):
+                _remember_pid(p)
+                return i
+    return None
+
+
+_last_pid = {}
+
+
+def _remember_pid(p):
+    try:
+        _last_pid.update(pid=p.pid, ctime=p.create_time())
+    except (psutil.Error, OSError):
+        _last_pid.clear()
+
+
+def _play_state():
+    tot = PLAY["totals"] or {}
+    by_name = {g["name"]: i for i, g in enumerate(GAMES)}
+    cur = PLAY["cur"]
+    recent = sorted(tot.items(), key=lambda kv: kv[1].get("last", 0), reverse=True)[:8]
+    return {"cur": ({"name": cur["name"], "idx": cur["idx"], "since": cur["start"],
+                     "total": round(tot.get(cur["name"], {}).get("secs", 0))} if cur else None),
+            "recent": [{"name": n, "idx": by_name.get(n), "secs": round(v.get("secs", 0)), "last": v.get("last")}
+                       for n, v in recent]}
+
+
+async def game_loop():
+    """Every 5 s: is one of your games running? Keeps play time per game in playtime.json (stays on this laptop)."""
+    _load_play()
+    loop = asyncio.get_running_loop()
+    await asyncio.sleep(5)  # let the games list load first
+    while True:
+        try:
+            idx = await loop.run_in_executor(None, _detect_game) if GAMES else None
+        except Exception:
+            idx = None
+        now = time.time()
+        cur = PLAY["cur"]
+        name = GAMES[idx]["name"] if idx is not None and idx < len(GAMES) else None
+        if cur and cur["name"] != name:  # stopped (or switched game)
+            log(f"[games] stopped {cur['name']} after {round((now - cur['start']) / 60)} min")
+            PLAY["cur"] = cur = None
+            _save_play()
+        if name and not cur:
+            PLAY["cur"] = cur = {"name": name, "idx": idx, "start": now, "pid": _last_pid.get("pid"), "ctime": _last_pid.get("ctime")}
+            PLAY["tick"] = now
+            entry = PLAY["totals"].setdefault(name, {"secs": 0, "sessions": 0})
+            entry["sessions"] = entry.get("sessions", 0) + 1
+            log(f"[games] playing {name}")
+        if cur:
+            entry = PLAY["totals"].setdefault(name, {"secs": 0, "sessions": 1})
+            entry["secs"] = entry.get("secs", 0) + max(0.0, min(now - (PLAY["tick"] or now), 30))  # cap gaps (sleep)
+            entry["last"] = now
+            PLAY["tick"] = now
+            if now - PLAY["saved"] > 60:
+                PLAY["saved"] = now
+                _save_play()
+        state["playing"] = _play_state()
+        await asyncio.sleep(5)
+
+
+# ---------------------------------------------------------------- settings (Settings on the Tools page)
+# Saved in settings.json on this laptop (private, never uploaded - see .gitignore).
+SETTINGS_FILE = HERE / "settings.json"
+PAGE_IDS = ("home", "ctl", "tp", "tools")
+TOOL_IDS = ("steer", "procs", "net", "play", "gh", "peek", "timer")
+CARD_IDS = ("music", "gameCard", "notifs", "volCard", "sysCard", "appsCard")
+ALLOW_IDS = ("peek", "power", "remote")
+CLOCK2_IDS = ("America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "Europe/London",
+              "Europe/Berlin", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney")  # powerful features: off until switched on, and the laptop enforces them
+SETTINGS_DEFAULT = {"pages": list(PAGE_IDS), "hidden_pages": [], "tools": list(TOOL_IDS), "hidden_tools": [],
+                    "hidden_cards": [], "hidden_games": [], "weather": None, "units": "c", "look": "glass",
+                    "reduce_motion": False, "clock2": "", "allow": {k: False for k in ALLOW_IDS}}
+
+
+def _order(value, known):
+    """A clean ordering of the known ids: unknown or repeated ids dropped, missing ones added at the end."""
+    out = []
+    for v in value if isinstance(value, list) else []:
+        if v in known and v not in out:
+            out.append(v)
+    return out + [k for k in known if k not in out]
+
+
+def _subset(value, known):
+    return [v for v in known if isinstance(value, list) and v in value]
+
+
+def clean_settings(raw):
+    """Whatever the phone (or a hand-edited file) sends, keep only valid values; anything else falls back to default."""
+    raw = raw if isinstance(raw, dict) else {}
+    d = SETTINGS_DEFAULT
+    games = raw.get("hidden_games")
+    games = [g[:80] for g in games if isinstance(g, str) and g.strip()][:300] if isinstance(games, list) else []
+    wx = raw.get("weather")
+    try:
+        wx = {"name": str(wx["name"])[:60], "country": str(wx.get("country") or "")[:60],
+              "lat": float(wx["lat"]), "lon": float(wx["lon"])}
+        if not (-90 <= wx["lat"] <= 90 and -180 <= wx["lon"] <= 180) or not wx["name"].strip():
+            wx = None
+    except Exception:
+        wx = None
+    allow = raw.get("allow") if isinstance(raw.get("allow"), dict) else {}
+    return {"pages": _order(raw.get("pages"), PAGE_IDS),
+            "hidden_pages": [p for p in _subset(raw.get("hidden_pages"), PAGE_IDS) if p != "tools"],  # Settings lives on Tools
+            "tools": _order(raw.get("tools"), TOOL_IDS), "hidden_tools": _subset(raw.get("hidden_tools"), TOOL_IDS),
+            "hidden_cards": _subset(raw.get("hidden_cards"), CARD_IDS), "hidden_games": sorted(set(games)),
+            "weather": wx, "units": "f" if raw.get("units") == "f" else d["units"],
+            "look": "classic" if raw.get("look") == "classic" else d["look"],
+            "reduce_motion": raw.get("reduce_motion") is True,
+            "clock2": raw.get("clock2") if raw.get("clock2") in CLOCK2_IDS else "",  # second clock in the top bar, "" = off
+            "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
+
+
+def load_settings():
+    try:
+        return clean_settings(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return clean_settings({})
+    except Exception as exc:
+        log(f"[settings] settings.json unreadable ({exc.__class__.__name__}) - using defaults")
+        return clean_settings({})
+
+
+SETTINGS = load_settings()
+WEATHER_WAKE = asyncio.Event()
+
+
+def allowed(feature):
+    return SETTINGS["allow"].get(feature, False)
+
+
+async def api_settings_get(request):
+    return web.json_response(SETTINGS)
+
+
+async def api_settings_save(request):
+    """Save from the phone. Peek, power and Remote mode can only be switched ON from USB or home Wi-Fi, never over Remote mode."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        return web.json_response({"ok": False, "error": "Bad settings"}, status=400)
+    # anything left out keeps its current value
+    allow = {**SETTINGS["allow"], **(body["allow"] if isinstance(body.get("allow"), dict) else {})}
+    new = clean_settings({**SETTINGS, **body, "allow": allow})
+    if _local_port(request) == REMOTE_PORT:
+        turned_on = [k for k in ALLOW_IDS if new["allow"][k] and not SETTINGS["allow"][k]]
+        if turned_on:
+            return web.json_response({"ok": False, "error": "Laptop access can only be switched on at home (USB or Wi-Fi)"},
+                                     status=403)
+    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(new, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, SETTINGS_FILE)  # all-or-nothing, so a crash can't leave a half-written file
+    except Exception as exc:
+        log(f"[settings] couldn't save: {exc}")
+        return web.json_response({"ok": False, "error": "Couldn't save on the laptop"}, status=500)
+    changes = [k for k in new if new[k] != SETTINGS[k]]
+    weather_changed = new["weather"] != SETTINGS["weather"]
+    SETTINGS.clear()
+    SETTINGS.update(new)
+    if weather_changed:
+        state["weather"] = None
+        WEATHER_WAKE.set()
+    if changes:
+        log(f"[settings] saved ({', '.join(changes)})"
+            + (f" - laptop access: {', '.join(k for k in ALLOW_IDS if new['allow'][k]) or 'all off'}" if "allow" in changes else ""))
+    return web.json_response({"ok": True, "settings": new})
+
+
+async def api_geocode(request):
+    """City search for the Weather setting (Open-Meteo geocoding, free, no key)."""
+    q = request.query.get("q", "").strip()
+    if not 2 <= len(q) <= 60:
+        return web.json_response({"ok": False, "error": "Type at least 2 letters"}, status=400)
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=8)) as http:
+            async with http.get("https://geocoding-api.open-meteo.com/v1/search",
+                                params={"name": q, "count": 6, "language": "en", "format": "json"}) as resp:
+                data = await resp.json()
+    except Exception as exc:
+        log(f"[weather] city search failed ({exc.__class__.__name__})")
+        return web.json_response({"ok": False, "error": "Couldn't search - is the laptop online?"}, status=502)
+    out = [{"name": r.get("name", ""), "region": r.get("admin1") or "", "country": r.get("country") or "",
+            "lat": r.get("latitude"), "lon": r.get("longitude")}
+           for r in (data.get("results") or []) if r.get("latitude") is not None and r.get("longitude") is not None]
+    return web.json_response({"ok": True, "results": out})
+
+
+# ---------------------------------------------------------------- weather (Open-Meteo: free, no account or key)
+# The city is picked in Settings > Weather on the phone (saved in settings.json).
+# Older setups can still put "weather": {"name": ..., "lat": ..., "lon": ...} in shortcuts.json.
+WMO = {0: ("Clear", "sun"), 1: ("Mostly clear", "sun"), 2: ("Partly cloudy", "part"), 3: ("Cloudy", "cloud"),
+       45: ("Fog", "fog"), 48: ("Fog", "fog"), 51: ("Drizzle", "rain"), 53: ("Drizzle", "rain"), 55: ("Drizzle", "rain"),
+       56: ("Drizzle", "rain"), 57: ("Drizzle", "rain"), 61: ("Light rain", "rain"), 63: ("Rain", "rain"),
+       65: ("Heavy rain", "rain"), 66: ("Rain", "rain"), 67: ("Rain", "rain"), 80: ("Showers", "rain"),
+       81: ("Showers", "rain"), 82: ("Heavy showers", "rain"), 95: ("Thunderstorm", "storm"),
+       96: ("Thunderstorm", "storm"), 99: ("Thunderstorm", "storm")}
+
+
+def weather_place():
+    """The city to show weather for, or None if none has been picked yet."""
+    if SETTINGS["weather"]:
+        return dict(SETTINGS["weather"])
+    try:
+        cfg = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8")).get("weather") or {}
+        return {"name": str(cfg.get("name") or "Weather"), "lat": float(cfg["lat"]), "lon": float(cfg["lon"])}
+    except Exception:
+        return None
+
+
+async def _weather_wait(seconds):
+    """Sleep, but wake up straight away when a new city is picked in Settings."""
+    try:
+        await asyncio.wait_for(WEATHER_WAKE.wait(), seconds)
+    except asyncio.TimeoutError:
+        pass
+    WEATHER_WAKE.clear()
+
+
+async def weather_loop():
+    """Current weather + today's high/low/rain chance, refreshed every 15 minutes."""
+    async with ClientSession(timeout=ClientTimeout(total=10)) as http:
+        while True:
+            place = weather_place()
+            if place is None:  # no city yet - wait until one is picked in Settings
+                state["weather"] = None
+                await _weather_wait(3600)
+                continue
+            try:
+                params = {"latitude": place["lat"], "longitude": place["lon"], "timezone": "auto", "forecast_days": 1,
+                          "current": "temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m",
+                          "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max"}
+                async with http.get("https://api.open-meteo.com/v1/forecast", params=params) as resp:
+                    data = await resp.json()
+                cur, day = data["current"], data["daily"]
+                text, icon = WMO.get(int(cur["weather_code"]), ("", "cloud"))
+                if icon in ("sun", "part") and not cur.get("is_day", 1):
+                    icon = "moon"
+                if place != weather_place():  # city changed while this was loading - don't show the old one
+                    continue
+                state["weather"] = {"place": place["name"], "temp": round(cur["temperature_2m"]),
+                                    "feels": round(cur["apparent_temperature"]), "humidity": cur.get("relative_humidity_2m"),
+                                    "text": text, "icon": icon, "hi": round(day["temperature_2m_max"][0]),
+                                    "lo": round(day["temperature_2m_min"][0]), "rain": day["precipitation_probability_max"][0],
+                                    "at": time.time()}
+                await _weather_wait(900)
+            except Exception as exc:
+                log(f"[weather] couldn't update ({exc.__class__.__name__}) - retrying in 2 min")
+                await _weather_wait(120)
+
+
+# ---------------------------------------------------------------- GitHub card (contributions, streak, recent repos)
+# One-time setup: open http://127.0.0.1:8765/github on the laptop and paste a read-only token.
+# The token stays in github.json on this laptop (never sent to the phone, never uploaded - see .gitignore).
+GITHUB_CFG = HERE / "github.json"
+GH_QUERY = """query { viewer { login
+  contributionsCollection { contributionCalendar { totalContributions weeks { contributionDays { date contributionCount } } } }
+  repositories(first: 6, orderBy: {field: PUSHED_AT, direction: DESC}, ownerAffiliations: OWNER) {
+    nodes { name isPrivate pushedAt primaryLanguage { name color } } } } }"""
+
+
+def gh_token():
+    try:
+        return (json.loads(GITHUB_CFG.read_text(encoding="utf-8")).get("token") or "").strip()
+    except Exception:
+        return ""
+
+
+def _gh_summary(viewer):
+    cal = viewer["contributionsCollection"]["contributionCalendar"]
+    days = [d for w in cal["weeks"] for d in w["contributionDays"]]
+    days.sort(key=lambda d: d["date"])
+    today = time.strftime("%Y-%m-%d")
+    days = [d for d in days if d["date"] <= today]
+    counts = [d["contributionCount"] for d in days]
+    # current streak: today counts if you've pushed, otherwise it can still continue from yesterday
+    streak, i = 0, len(counts) - 1
+    if i >= 0 and counts[i] == 0:
+        i -= 1
+    while i >= 0 and counts[i] > 0:
+        streak += 1
+        i -= 1
+    best = run = 0
+    for c in counts:
+        run = run + 1 if c > 0 else 0
+        best = max(best, run)
+    repos = [{"name": r["name"], "private": r["isPrivate"], "pushed": r["pushedAt"],
+              "lang": (r.get("primaryLanguage") or {}).get("name"), "color": (r.get("primaryLanguage") or {}).get("color")}
+             for r in ((viewer.get("repositories") or {}).get("nodes") or []) if r]
+    return {"ok": True, "login": viewer["login"], "year": cal["totalContributions"], "streak": streak, "best": best,
+            "week": sum(counts[-7:]), "today": counts[-1] if counts else 0,
+            "days": [[d["date"], d["contributionCount"]] for d in days[-182:]],  # last 26 weeks for the heatmap
+            "repos": repos, "at": time.time()}
+
+
+async def github_loop():
+    """Refresh every 15 minutes (one small request). Nothing happens until a token is saved."""
+    async with ClientSession(timeout=ClientTimeout(total=15)) as http:
+        while True:
+            token = gh_token()
+            if not token:
+                state["github"] = {"ok": False, "setup": True}
+                await asyncio.sleep(30)
+                continue
+            try:
+                async with http.post("https://api.github.com/graphql", json={"query": GH_QUERY},
+                                     headers={"Authorization": f"Bearer {token}", "User-Agent": "the-deskboard"}) as resp:
+                    data = await resp.json(content_type=None)
+                if resp.status == 401:
+                    state["github"] = {"ok": False, "error": "Token expired or wrong - open 127.0.0.1:8765/github on the laptop"}
+                    log("[github] token rejected (401)")
+                    await asyncio.sleep(300)
+                    continue
+                viewer = (data.get("data") or {}).get("viewer")
+                if not viewer:
+                    raise RuntimeError(str(data.get("errors") or data)[:150])
+                if data.get("errors"):  # partial answer (e.g. one repo hidden) - show what we got
+                    log(f"[github] some details weren't allowed: {str(data['errors'])[:120]}")
+                state["github"] = _gh_summary(viewer)
+                GH_WAKE.clear()
+                try:
+                    await asyncio.wait_for(GH_WAKE.wait(), 900)
+                except asyncio.TimeoutError:
+                    pass
+            except Exception as exc:
+                log(f"[github] couldn't update ({exc.__class__.__name__}: {str(exc)[:120]}) - retrying in 2 min")
+                await asyncio.sleep(120)
+
+
+GH_WAKE = asyncio.Event()
+
+GH_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Connect GitHub</title>
+<style>body{font-family:system-ui,Segoe UI,sans-serif;background:#0b0d12;color:#e8ebf2;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.55}
+h1{font-size:24px}ol li{margin:8px 0}code{background:#1c2130;padding:2px 6px;border-radius:5px}
+input{width:100%;padding:11px;border-radius:9px;border:1px solid #333a4d;background:#151922;color:#fff;font-size:15px;margin:8px 0}
+button{background:#2ea043;color:#fff;border:0;border-radius:999px;padding:11px 22px;font-weight:700;font-size:15px;cursor:pointer}
+.dim{color:#8a92a6}</style></head><body>
+<h1>Connect GitHub to The DeskBoard</h1>
+<p class="dim">Status: <b>{status}</b></p>
+<ol>
+<li>Open <a style="color:#7aa8ff" href="https://github.com/settings/personal-access-tokens/new" target="_blank">github.com/settings/personal-access-tokens/new</a> (fine-grained token).</li>
+<li>Token name: <code>The DeskBoard</code>. Expiration: <b>90 days</b> (or Custom, up to a year).</li>
+<li>Repository access: <b>All repositories</b>. Under Permissions click <b>Add permissions</b> and tick only <b>Metadata</b> (Read-only). It can't change anything.</li>
+<li>Click <b>Generate token</b>, copy it, and paste it below. It's saved only on this laptop.</li>
+</ol>
+<form method="post" action="/github/setup"><input name="token" type="password" placeholder="github_pat_..." autocomplete="off" required>
+<button type="submit">Save</button></form>
+</body></html>"""
+
+
+async def github_page(_request):
+    g = state.get("github") or {}
+    status = (f"connected as {g['login']}" if g.get("ok") else g.get("error") or ("not connected" if not gh_token() else "checking..."))
+    return web.Response(text=GH_PAGE.replace("{status}", status), content_type="text/html")
+
+
+async def github_setup(request):
+    form = await request.post()
+    token = (form.get("token") or "").strip()
+    if not re.fullmatch(r"(github_pat_|ghp_)[A-Za-z0-9_]{20,255}", token):
+        return web.Response(text=DONE_PAGE.replace("{title}", "That doesn't look like a GitHub token")
+                            .replace("{msg}", "It starts with github_pat_. Go back and paste it again."), content_type="text/html")
+    GITHUB_CFG.write_text(json.dumps({"token": token}), encoding="utf-8")
+    state["github"] = {"ok": False, "setup": False}
+    GH_WAKE.set()
+    log("[github] token saved")
+    return web.Response(text=DONE_PAGE.replace("{title}", "GitHub connected")
+                        .replace("{msg}", "Your phone shows it in Tools &rarr; GitHub within a few seconds. You can close this tab."),
+                        content_type="text/html")
+
+
+async def api_github_refresh(_request):
+    GH_WAKE.set()
+    return web.json_response({"ok": True})
+
+
+# ---------------------------------------------------------------- Spotify (like, playlists, shuffle, repeat)
+# Uses the Spotify Web API with PKCE login (no client secret). Needs Spotify Premium (Student counts).
+# One-time setup: open http://127.0.0.1:8765/spotify on the laptop and follow the steps.
+SPOTIFY_CFG = HERE / "spotify.json"           # {"client_id": "..."}
+SPOTIFY_TOKEN = HERE / "spotify_token.json"   # login token - keep private, never share this file
+SPOTIFY_REDIRECT = f"http://127.0.0.1:{PORT}/spotify/callback"
+SPOTIFY_SCOPES = ("user-library-read user-library-modify playlist-read-private playlist-read-collaborative "
+                  "playlist-modify-public playlist-modify-private user-read-playback-state "
+                  "user-modify-playback-state user-read-currently-playing")
+API = "https://api.spotify.com/v1"
+TOKEN_URL = "https://accounts.spotify.com/api/token"
+AUTH_URL = "https://accounts.spotify.com/authorize"
+sp = {"client_id": None, "access": None, "refresh": None, "expires": 0.0, "verifier": None, "state": None,
+      "me": None, "uri": None, "liked": None, "shuffle": None, "repeat": None, "last_player": 0.0,
+      "dirty": True, "playlists": None, "playlists_at": 0.0}
+HTTP = {"session": None}
+
+
+def sp_status():
+    if not sp["client_id"]:
+        return "not set up"
+    if not sp["refresh"]:
+        return "login needed"
+    return "ok"
+
+
+def sp_load():
+    try:
+        sp["client_id"] = json.loads(SPOTIFY_CFG.read_text(encoding="utf-8")).get("client_id", "").strip() or None
+    except Exception:
+        sp["client_id"] = None
+    try:
+        tok = json.loads(SPOTIFY_TOKEN.read_text(encoding="utf-8"))
+        sp["refresh"] = tok.get("refresh_token")
+    except Exception:
+        sp["refresh"] = None
+
+
+def _sp_save_token(data):
+    if data.get("refresh_token"):
+        sp["refresh"] = data["refresh_token"]
+    sp["access"] = data.get("access_token")
+    sp["expires"] = time.time() + int(data.get("expires_in", 3600)) - 60
+    SPOTIFY_TOKEN.write_text(json.dumps({"refresh_token": sp["refresh"]}), encoding="utf-8")
+
+
+async def _sp_token_request(form):
+    async with HTTP["session"].post(TOKEN_URL, data=form) as resp:
+        data = await resp.json(content_type=None)
+        if resp.status != 200:
+            raise RuntimeError(data.get("error_description") or data.get("error") or f"HTTP {resp.status}")
+        return data
+
+
+async def sp_access():
+    if sp["access"] and time.time() < sp["expires"]:
+        return sp["access"]
+    if not (sp["client_id"] and sp["refresh"]):
+        return None
+    try:
+        data = await _sp_token_request({"grant_type": "refresh_token", "refresh_token": sp["refresh"],
+                                        "client_id": sp["client_id"]})
+        _sp_save_token(data)
+        return sp["access"]
+    except Exception as exc:
+        log(f"[spotify] login expired ({exc}) - open http://127.0.0.1:{PORT}/spotify on the laptop to log in again")
+        sp["refresh"] = sp["access"] = None
+        return None
+
+
+async def sp_api(method, path, params=None, body=None):
+    """Call the Web API. Returns (status, json-or-None)."""
+    for attempt in (1, 2):
+        token = await sp_access()
+        if not token:
+            return 401, None
+        async with HTTP["session"].request(method, API + path, params=params, json=body,
+                                           headers={"Authorization": f"Bearer {token}"}) as resp:
+            if resp.status == 401 and attempt == 1:
+                sp["access"] = None  # token rejected - refresh and retry once
+                continue
+            if resp.status == 429:
+                log(f"[spotify] rate limited on {path} - backing off")
+                return 429, None
+            text = await resp.text()
+            try:
+                data = json.loads(text) if text else None
+            except ValueError:
+                data = None
+            return resp.status, data
+    return 401, None
+
+
+async def sp_refresh_player():
+    status, data = await sp_api("GET", "/me/player")
+    sp["last_player"], sp["dirty"] = time.monotonic(), False
+    if status == 204 or not data:
+        return  # nothing playing on any Spotify device
+    if status != 200:
+        return
+    item = data.get("item") or {}
+    sp["shuffle"], sp["repeat"] = data.get("shuffle_state"), data.get("repeat_state")
+    uri = item.get("uri")
+    if uri and uri != sp["uri"]:
+        sp["uri"], sp["liked"] = uri, None
+        st, res = await sp_api("GET", "/me/library/contains", params={"uris": uri})
+        if st == 200 and isinstance(res, list) and res:
+            sp["liked"] = bool(res[0])
+
+
+async def spotify_loop():
+    sp_load()
+    last_title = None
+    while True:
+        state["spotify"] = {"status": sp_status(), "liked": sp["liked"], "shuffle": sp["shuffle"], "repeat": sp["repeat"]}
+        try:
+            if sp_status() == "ok":
+                media = state.get("media") or {}
+                title = (media.get("app"), media.get("title"))
+                # ask Spotify only when the song changes, after a button press, or every 30 s (keeps API use low)
+                if title != last_title or sp["dirty"] or time.monotonic() - sp["last_player"] > 30:
+                    last_title = title
+                    await sp_refresh_player()
+        except Exception as exc:
+            log(f"[spotify] {type(exc).__name__}: {exc}")
+            await asyncio.sleep(10)
+        await asyncio.sleep(2)
+
+
+# ---- one-time setup + login pages (open on the laptop: http://127.0.0.1:8765/spotify)
+SETUP_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Connect Spotify</title>
+<style>body{font-family:system-ui,Segoe UI,sans-serif;background:#0b0d12;color:#e8ebf2;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.55}
+h1{font-size:24px}ol li{margin:8px 0}code{background:#1c2130;padding:2px 6px;border-radius:5px;user-select:all}
+input{width:100%;padding:11px;border-radius:9px;border:1px solid #333a4d;background:#151922;color:#fff;font-size:15px;margin:8px 0}
+button,a.b{display:inline-block;background:#1db954;color:#000;border:0;border-radius:999px;padding:11px 22px;font-weight:700;font-size:15px;text-decoration:none;cursor:pointer}
+.ok{color:#4fd69c}.dim{color:#8a92a6}</style></head><body>
+<h1>Connect Spotify to The DeskBoard</h1>
+<p class="dim">Status: <b>{status}</b></p>
+<ol>
+<li>Open <a style="color:#7aa8ff" href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> and log in with your Spotify account.</li>
+<li>Click <b>Create app</b>. Name: <code>The DeskBoard</code>. Description: <code>Personal desk screen</code>.</li>
+<li>Redirect URI - paste exactly: <code>{redirect}</code> and click <b>Add</b>.</li>
+<li>Under "Which API/SDKs", tick <b>Web API</b>. Accept the terms and <b>Save</b>.</li>
+<li>Open the app's <b>Settings</b>, copy the <b>Client ID</b>, and paste it below.</li>
+</ol>
+<form method="post" action="/spotify/setup"><input name="client_id" placeholder="Client ID" value="{client_id}" autocomplete="off" required>
+<button type="submit">Save &amp; log in to Spotify</button></form>
+</body></html>"""
+
+DONE_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Spotify connected</title></head>
+<body style="font-family:system-ui,sans-serif;background:#0b0d12;color:#e8ebf2;text-align:center;padding-top:80px">
+<h1 style="color:#4fd69c">{title}</h1><p style="color:#8a92a6">{msg}</p></body></html>"""
+
+
+async def spotify_page(_request):
+    html = (SETUP_PAGE.replace("{status}", sp_status()).replace("{redirect}", SPOTIFY_REDIRECT)
+            .replace("{client_id}", sp["client_id"] or ""))
+    return web.Response(text=html, content_type="text/html")
+
+
+async def spotify_setup(request):
+    form = await request.post()
+    cid = (form.get("client_id") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", cid):
+        return web.Response(text=DONE_PAGE.replace("{title}", "That doesn't look like a Client ID")
+                            .replace("{msg}", "It should be 32 letters/numbers. Go back and paste it again."),
+                            content_type="text/html")
+    SPOTIFY_CFG.write_text(json.dumps({"client_id": cid}), encoding="utf-8")
+    sp["client_id"] = cid
+    raise web.HTTPFound("/spotify/login")
+
+
+async def spotify_login(_request):
+    import base64, hashlib
+    if not sp["client_id"]:
+        raise web.HTTPFound("/spotify")
+    sp["verifier"] = secrets.token_urlsafe(64)[:96]
+    sp["state"] = secrets.token_urlsafe(16)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(sp["verifier"].encode()).digest()).rstrip(b"=").decode()
+    from urllib.parse import urlencode
+    query = urlencode({"client_id": sp["client_id"], "response_type": "code", "redirect_uri": SPOTIFY_REDIRECT,
+                       "code_challenge_method": "S256", "code_challenge": challenge,
+                       "scope": SPOTIFY_SCOPES, "state": sp["state"]})
+    raise web.HTTPFound(AUTH_URL + "?" + query)
+
+
+async def spotify_callback(request):
+    q = request.query
+    if q.get("error") or q.get("state") != sp["state"] or not q.get("code"):
+        msg = q.get("error") or "the login didn't match - please try again"
+        return web.Response(text=DONE_PAGE.replace("{title}", "Spotify login failed").replace("{msg}", msg),
+                            content_type="text/html")
+    try:
+        data = await _sp_token_request({"grant_type": "authorization_code", "code": q["code"],
+                                        "redirect_uri": SPOTIFY_REDIRECT, "client_id": sp["client_id"],
+                                        "code_verifier": sp["verifier"]})
+        _sp_save_token(data)
+        sp["dirty"], sp["playlists"] = True, None
+        log("[spotify] connected")
+        return web.Response(text=DONE_PAGE.replace("{title}", "Spotify connected ✔")
+                            .replace("{msg}", "You can close this tab. The heart, playlists, shuffle and repeat buttons are now live on your phone."),
+                            content_type="text/html")
+    except Exception as exc:
+        log(f"[spotify] login failed: {exc}")
+        return web.Response(text=DONE_PAGE.replace("{title}", "Spotify login failed").replace("{msg}", str(exc)),
+                            content_type="text/html")
+
+
+# ---- actions from the phone
+async def api_spotify(request):
+    action = request.match_info["action"]
+    if sp_status() != "ok":
+        return web.json_response({"ok": False, "error": "Connect Spotify on the laptop first"}, status=409)
+    if action in ("like",) and not sp["uri"]:
+        await sp_refresh_player()
+    uri = sp["uri"]
+    if action == "like":
+        if not uri:
+            return web.json_response({"ok": False, "error": "Nothing playing on Spotify"})
+        method = "DELETE" if sp["liked"] else "PUT"
+        st, _ = await sp_api(method, "/me/library", params={"uris": uri})
+        if st in (200, 201, 204):
+            sp["liked"] = method == "PUT"
+            log(f"[spotify] {'liked' if sp['liked'] else 'unliked'} {uri}")
+            return web.json_response({"ok": True, "liked": sp["liked"]})
+    elif action == "shuffle":
+        new = not bool(sp["shuffle"])
+        st, _ = await sp_api("PUT", "/me/player/shuffle", params={"state": "true" if new else "false"})
+        if st in (200, 202, 204):
+            sp["shuffle"] = new
+            return web.json_response({"ok": True, "shuffle": new})
+    elif action == "repeat":
+        order = ["off", "context", "track"]
+        new = order[(order.index(sp["repeat"]) + 1) % 3] if sp["repeat"] in order else "context"
+        st, _ = await sp_api("PUT", "/me/player/repeat", params={"state": new})
+        if st in (200, 202, 204):
+            sp["repeat"] = new
+            return web.json_response({"ok": True, "repeat": new})
+    else:
+        return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+    sp["dirty"] = True
+    log(f"[spotify] {action} failed (HTTP {st})")
+    return web.json_response({"ok": False, "error": "Spotify refused that" if st != 404 else "Spotify isn't active - press play first"})
+
+
+async def api_spotify_playlists(_request):
+    if sp_status() != "ok":
+        return web.json_response({"ok": False, "error": "Connect Spotify on the laptop first"}, status=409)
+    if sp["playlists"] is None or time.time() - sp["playlists_at"] > 120:
+        if not sp["me"]:
+            st, me = await sp_api("GET", "/me")
+            sp["me"] = (me or {}).get("id")
+        lists, path, params = [], "/me/playlists", {"limit": 50}
+        for _ in range(4):  # up to 200 playlists
+            st, page = await sp_api("GET", path, params=params)
+            if st != 200 or not page:
+                break
+            for pl in page.get("items") or []:
+                if not pl:
+                    continue
+                mine = (pl.get("owner") or {}).get("id") == sp["me"] or pl.get("collaborative")
+                if mine:  # Spotify only lets you add to your own or collaborative playlists
+                    lists.append({"id": pl["id"], "name": pl.get("name") or "Untitled"})
+            nxt = page.get("next")
+            if not nxt:
+                break
+            path, params = nxt.replace(API, ""), None
+        sp["playlists"], sp["playlists_at"] = lists, time.time()
+    return web.json_response({"ok": True, "playlists": sp["playlists"]})
+
+
+async def api_spotify_playlist_edit(request):
+    pid, action = request.match_info["pid"], request.match_info["action"]
+    if sp_status() != "ok":
+        return web.json_response({"ok": False, "error": "Connect Spotify on the laptop first"}, status=409)
+    if not re.fullmatch(r"[A-Za-z0-9]{10,40}", pid):
+        return web.json_response({"ok": False, "error": "bad playlist"}, status=400)
+    if not sp["uri"]:
+        await sp_refresh_player()
+    if not sp["uri"]:
+        return web.json_response({"ok": False, "error": "Nothing playing on Spotify"})
+    if action == "add":
+        st, _ = await sp_api("POST", f"/playlists/{pid}/items", body={"uris": [sp["uri"]]})
+    elif action == "remove":
+        st, _ = await sp_api("DELETE", f"/playlists/{pid}/items", body={"items": [{"uri": sp["uri"]}]})
+    else:
+        return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+    name = next((p["name"] for p in (sp["playlists"] or []) if p["id"] == pid), "playlist")
+    if st in (200, 201):
+        log(f"[spotify] {action} {sp['uri']} -> {name}")
+        return web.json_response({"ok": True, "message": ("Added to " if action == "add" else "Removed from ") + name})
+    log(f"[spotify] playlist {action} failed (HTTP {st})")
+    return web.json_response({"ok": False, "error": f"Couldn't {action} - Spotify said HTTP {st}"})
+
+
+# ---------------------------------------------------------------- top processes + End task
+# Grouped by app name like Task Manager. Only apps running as YOU can be ended, and a list of
+# Windows-critical processes (plus this dashboard and adb) is always protected.
+PROTECTED_PROCS = {
+    "system", "system idle process", "registry", "memory compression", "secure system", "smss.exe", "csrss.exe",
+    "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "lsaiso.exe", "svchost.exe", "dwm.exe",
+    "explorer.exe", "fontdrvhost.exe", "sihost.exe", "ctfmon.exe", "conhost.exe", "runtimebroker.exe",
+    "searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "textinputhost.exe",
+    "securityhealthsystray.exe", "securityhealthservice.exe", "msmpeng.exe", "audiodg.exe", "taskhostw.exe",
+    "lockapp.exe", "logonui.exe", "userinit.exe", "dllhost.exe", "spoolsv.exe", "wudfhost.exe",
+    "python.exe", "pythonw.exe", "adb.exe", "librehardwaremonitor.exe",
+}
+procs = {"wanted": 0.0, "list": [], "cache": {}, "me": None}
+
+
+def _my_username():
+    if procs["me"] is None:
+        try:
+            procs["me"] = psutil.Process().username()
+        except Exception:
+            procs["me"] = ""
+    return procs["me"]
+
+
+def _sample_processes():
+    me, cache, groups = _my_username(), procs["cache"], {}
+    ncpu = psutil.cpu_count() or 1
+    alive = set()
+    # read each field directly: psutil shares Process objects between threads, so p.info can be
+    # swapped out by another process_iter() call mid-loop (that caused a KeyError 'memory_info')
+    for p in psutil.process_iter():
+        try:
+            pid = p.pid
+            alive.add(pid)
+            proc = cache.get(pid)
+            if proc is None:
+                proc = cache[pid] = p
+                proc.cpu_percent(None)  # first reading only primes the counter
+                cpu = 0.0
+            else:
+                cpu = proc.cpu_percent(None) / ncpu
+            with p.oneshot():
+                name = p.name() or "?"
+                try:
+                    mem = p.memory_info().rss
+                except psutil.AccessDenied:
+                    mem = 0
+                try:
+                    user = p.username() or ""
+                except psutil.AccessDenied:
+                    user = ""  # can't see the owner -> treat as not ours (never offered for End task)
+            g = groups.setdefault(name.lower(), {"name": name, "count": 0, "cpu": 0.0, "mem": 0, "own": True})
+            g["count"] += 1
+            g["cpu"] += cpu
+            g["mem"] += mem
+            if user != me:
+                g["own"] = False
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    for pid in list(cache):
+        if pid not in alive:
+            cache.pop(pid, None)
+    out = []
+    for key, g in groups.items():
+        if key in ("system idle process",):
+            continue
+        out.append({"name": g["name"], "count": g["count"], "cpu": round(g["cpu"], 1), "mem_mb": round(g["mem"] / 1048576),
+                    "can_end": g["own"] and key not in PROTECTED_PROCS})
+    out.sort(key=lambda x: (x["cpu"], x["mem_mb"]), reverse=True)
+    return out[:40]
+
+
+async def processes_loop():
+    """Only samples while the phone is looking at the Processes view (saves CPU the rest of the time)."""
+    loop = asyncio.get_running_loop()
+    while True:
+        if time.monotonic() - procs["wanted"] < 10:
+            try:
+                procs["list"] = await loop.run_in_executor(None, _sample_processes)
+            except Exception as exc:
+                log(f"[processes] {exc}")
+        await asyncio.sleep(2)
+
+
+async def api_processes(_request):
+    procs["wanted"] = time.monotonic()
+    return web.json_response({"ok": True, "processes": procs["list"]})
+
+
+def _end_processes(name):
+    key, me, me_pid = name.lower(), _my_username(), os.getpid()
+    if key in PROTECTED_PROCS:
+        raise PermissionError(f"{name} is protected")
+    targets = []
+    for p in psutil.process_iter(["name", "username"]):
+        try:
+            if (p.info["name"] or "").lower() == key and p.info["username"] == me and p.pid != me_pid:
+                targets.append(p)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    if not targets:
+        raise LookupError(f"{name} isn't running as you")
+    for p in targets:
+        try:
+            p.terminate()  # polite close first
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    _, alive = psutil.wait_procs(targets, timeout=3)
+    for p in alive:
+        try:
+            p.kill()  # still there after 3 s - force it
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    return len(targets)
+
+
+async def api_process_end(request):
+    try:
+        name = str((await request.json())["name"])[:120]
+    except Exception:
+        return web.json_response({"ok": False, "error": "send {\"name\": ...}"}, status=400)
+    try:
+        n = await asyncio.get_running_loop().run_in_executor(None, _end_processes, name)
+        log(f"[processes] ended {name} ({n} instance{'s' if n != 1 else ''})")
+        procs["wanted"] = time.monotonic()
+        return web.json_response({"ok": True, "message": f"Ended {name}" + (f" ({n})" if n > 1 else "")})
+    except (PermissionError, LookupError) as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=409)
+    except Exception as exc:
+        log(f"[processes] ending {name} failed: {exc}")
+        return web.json_response({"ok": False, "error": f"Couldn't end {name}"}, status=500)
+
+
+# ---------------------------------------------------------------- touchpad, keyboard, brightness, signatures
+# Mouse/keyboard go through the Windows SendInput API. Note: Windows does not let normal programs
+# control windows that run as administrator (e.g. Task Manager in admin mode) - that's a Windows rule.
+INPUT_LOG = []  # used only when not on Windows (tests)
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+    _ULONG_PTR = ctypes.c_size_t
+
+    # fixed-width types so the layout matches Windows exactly (INPUT is 40 bytes on 64-bit Windows)
+    _LONG, _DWORD, _WORD = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint16
+
+    class _MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", _LONG), ("dy", _LONG), ("mouseData", _DWORD),
+                    ("dwFlags", _DWORD), ("time", _DWORD), ("dwExtraInfo", _ULONG_PTR)]
+
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", _WORD), ("wScan", _WORD), ("dwFlags", _DWORD),
+                    ("time", _DWORD), ("dwExtraInfo", _ULONG_PTR)]
+
+    class _HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", _DWORD), ("wParamL", _WORD), ("wParamH", _WORD)]
+
+    class _INPUTUNION(ctypes.Union):
+        _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+
+    class _INPUT(ctypes.Structure):
+        _fields_ = [("type", _DWORD), ("u", _INPUTUNION)]
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
+    _user32.SendInput.restype = wintypes.UINT
+    _user32.MapVirtualKeyW.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    _user32.MapVirtualKeyW.restype = ctypes.c_uint32
+
+
+def _send(*inputs):
+    if os.name != "nt":
+        INPUT_LOG.extend(inputs)
+        return
+    arr = (_INPUT * len(inputs))()
+    for i, (kind, a, b, c, flags) in enumerate(inputs):
+        if kind == "m":
+            arr[i].type = 0
+            arr[i].u.mi = _MOUSEINPUT(int(a), int(b), c & 0xFFFFFFFF, flags, 0, 0)
+        else:
+            arr[i].type = 1
+            arr[i].u.ki = _KEYBDINPUT(a, b, flags, 0, 0)
+    sent = _user32.SendInput(len(inputs), arr, ctypes.sizeof(_INPUT))
+    if sent != len(inputs) and time.monotonic() - _input_fail["t"] > 30:
+        # 0 = Windows refused it: lock screen, a UAC prompt, or an app running as administrator is in front
+        _input_fail["t"] = time.monotonic()
+        log(f"[touchpad] Windows refused the input (sent {sent}/{len(inputs)}, error {ctypes.get_last_error()})")
+
+
+_input_fail = {"t": 0.0}
+
+
+MOVE, LDOWN, LUP, RDOWN, RUP, WHEEL, HWHEEL = 0x1, 0x2, 0x4, 0x8, 0x10, 0x800, 0x1000
+KEYUP, UNICODE = 0x2, 0x4
+VK = {"enter": 0x0D, "backspace": 0x08, "tab": 0x09, "esc": 0x1B, "delete": 0x2E, "left": 0x25, "up": 0x26,
+      "right": 0x27, "down": 0x28, "home": 0x24, "end": 0x23, "space": 0x20, "win": 0x5B}
+COMBOS = {"copy": (0x11, 0x43), "paste": (0x11, 0x56), "cut": (0x11, 0x58), "undo": (0x11, 0x5A),
+          "selectall": (0x11, 0x41), "alttab": (0x12, 0x09)}
+
+
+GAME_KEYS = {"space": 0x20, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "shift": 0x10, "ctrl": 0x11,
+             "enter": 0x0D}
+_EXTENDED = {0x25, 0x26, 0x27, 0x28}  # arrow keys need the "extended" flag
+
+
+def _vk(name):
+    name = str(name).lower()
+    if name in GAME_KEYS:
+        return GAME_KEYS[name]
+    if len(name) == 1 and name.isalnum():
+        return ord(name.upper())
+    raise ValueError(f"unknown key '{name}'")
+
+
+def game_key(vk, down):
+    """Press/release a key the way games read it (hardware scan code)."""
+    if os.name == "nt":
+        scan = _user32.MapVirtualKeyW(vk, 0)
+        flags = 0x0008 | (0x0001 if vk in _EXTENDED else 0) | (0 if down else KEYUP)  # SCANCODE | EXTENDED | KEYUP
+        _send(("k", 0, scan, 0, flags))
+    else:
+        _send(("k", vk, 0, 0, 0 if down else KEYUP))
+
+
+def mouse_move(dx, dy):
+    _send(("m", max(-500, min(500, dx)), max(-500, min(500, dy)), 0, MOVE))
+
+
+def mouse_click(button="left"):
+    down, up = (LDOWN, LUP) if button == "left" else (RDOWN, RUP)
+    _send(("m", 0, 0, 0, down), ("m", 0, 0, 0, up))
+
+
+def mouse_button(down=True):
+    _send(("m", 0, 0, 0, LDOWN if down else LUP))
+
+
+def mouse_scroll(dy=0, dx=0):
+    if dy:
+        _send(("m", 0, 0, int(dy), WHEEL))
+    if dx:
+        _send(("m", 0, 0, int(dx), HWHEEL))
+
+
+def key_tap(*vks):
+    _send(*[("k", vk, 0, 0, 0) for vk in vks], *[("k", vk, 0, 0, KEYUP) for vk in reversed(vks)])
+
+
+def zoom(direction):
+    """Ctrl + mouse wheel - zooms in browsers, Word, image viewers..."""
+    _send(("k", 0x11, 0, 0, 0), ("m", 0, 0, 120 if direction > 0 else -120, WHEEL), ("k", 0x11, 0, 0, KEYUP))
+
+
+def type_text(text):
+    events = []
+    for ch in text[:2000]:
+        if ch == "\n":
+            events += [("k", VK["enter"], 0, 0, 0), ("k", VK["enter"], 0, 0, KEYUP)]
+            continue
+        units = ch.encode("utf-16-le")
+        for j in range(0, len(units), 2):  # emoji etc. need two UTF-16 units
+            code = int.from_bytes(units[j:j + 2], "little")
+            events += [("k", 0, code, 0, UNICODE), ("k", 0, code, 0, UNICODE | KEYUP)]
+    for k in range(0, len(events), 200):
+        _send(*events[k:k + 200])
+
+
+# ---- steering wheel: tilt value from the phone -> left/right keys (partial turns = tapping the key)
+# Pick the keys on the phone (Steering wheel -> Keys); saved in shortcuts.json "steering". "" = pedal hidden.
+STEER_DEFAULT = {"left": "a", "right": "d", "gas": "up", "brake": "s", "nitro": "space", "respawn": "q", "mode": "keys"}
+steer = {"v": 0.0, "t": 0.0, "held": None, "pedals": set()}
+
+
+def steer_keys():
+    try:
+        cfg = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8")).get("steering", {})
+    except Exception:
+        cfg = {}
+    keys = dict(STEER_DEFAULT)
+    keys.update({k: v.strip() for k, v in cfg.items() if k in STEER_DEFAULT and isinstance(v, str)})
+    return keys  # "" = this pedal isn't used (e.g. Asphalt accelerates by itself, so "gas": "")
+
+
+STEER_CHOICES = {"gas": {"", "w", "up", "shift"}, "brake": {"s", "down", "ctrl"}, "nitro": {"space", "shift", "ctrl", "n"},
+                 "left": {"a", "left"}, "right": {"d", "right"}, "respawn": {"q", ""}, "mode": {"keys", "pad"}}
+
+
+async def api_steer_keys(request):
+    """Phone picks which keys the pedals press; saved in shortcuts.json "steering"."""
+    try:
+        body = await request.json()
+        new = {k: str(body[k]).lower().strip() for k in STEER_CHOICES if k in body}
+        bad = [k for k, v in new.items() if v not in STEER_CHOICES[k]]
+        if bad or not new:
+            raise ValueError(bad)
+    except Exception:
+        return web.json_response({"ok": False, "error": "Not a key option"}, status=400)
+    if new.get("mode") == "pad" and not pad_get():
+        return web.json_response({"ok": False, "error": PAD["why"] or "Controller mode isn't available"}, status=409)
+    try:
+        cfg = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return web.json_response({"ok": False, "error": "Couldn't read shortcuts.json"}, status=500)
+    release_all_game_keys()  # let go of the old keys before switching
+    cur = cfg.get("steering") if isinstance(cfg.get("steering"), dict) else {}
+    cur.update(new)
+    cfg["steering"] = cur
+    SHORTCUTS_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    log(f"[steer] keys now {steer_keys()}")
+    return web.json_response({"ok": True, "steer_keys": steer_keys()})
+
+
+def release_all_game_keys():
+    keys = steer_keys()
+    if PAD["pad"] is not None:
+        pad_release()
+    for name in ("left", "right", "gas", "brake", "nitro", "respawn"):
+        if not keys[name]:
+            continue
+        try:
+            game_key(_vk(keys[name]), False)
+        except Exception:
+            pass
+    steer["held"], steer["v"] = None, 0.0
+    steer["pedals"].clear()
+
+
+# ---- controller mode: a virtual Xbox 360 controller (ViGEmBus driver + the vgamepad package)
+# Analog steering on the left stick, GAS = right trigger, BRAKE = left trigger. Nitro / Respawn stay keyboard keys.
+PAD = {"pad": None, "why": "", "tried": False, "lx": 0.0, "rt": 0.0, "lt": 0.0, "pt": 0.0, "sent": None}
+
+
+@functools.lru_cache(maxsize=1)
+def pad_installed():  # checked once per run - restart the dashboard after installing
+    import importlib.util
+    return importlib.util.find_spec("vgamepad") is not None
+
+
+def pad_get():
+    if PAD["pad"] is None and not PAD["tried"]:
+        PAD["tried"] = True
+        try:
+            import vgamepad
+            PAD["pad"] = vgamepad.VX360Gamepad()
+            log("[pad] virtual Xbox controller ready")
+        except ImportError:
+            PAD["why"] = "Controller driver isn't installed on the laptop (see README: Controller mode)"
+        except Exception as exc:
+            PAD["why"] = "Controller driver isn't working - reinstall ViGEmBus"
+            log(f"[pad] {exc.__class__.__name__}: {exc}")
+        if PAD["why"]:
+            log(f"[pad] {PAD['why']}")
+    return PAD["pad"]
+
+
+def pad_mode():
+    return steer_keys()["mode"] == "pad" and pad_get() is not None
+
+
+def pad_push(force=False):
+    pad = PAD["pad"]
+    if pad is None:
+        return
+    vals = (round(PAD["lx"], 3), round(PAD["rt"], 3), round(PAD["lt"], 3))
+    if not force and vals == PAD["sent"]:
+        return
+    try:
+        pad.left_joystick_float(x_value_float=vals[0], y_value_float=0.0)
+        pad.right_trigger_float(value_float=vals[1])
+        pad.left_trigger_float(value_float=vals[2])
+        pad.update()
+        PAD["sent"] = vals
+    except Exception as exc:
+        log(f"[pad] update failed: {exc}")
+
+
+def pad_release():
+    PAD.update(lx=0.0, rt=0.0, lt=0.0)
+    pad_push(force=True)
+
+
+async def steering_loop():
+    """Turns the steering value into key presses. |v| < 0.08: nothing. |v| > 0.85: key held.
+    In between: the key is pressed for that fraction of every 60 ms - a gentle turn."""
+    period = 0.06
+    while True:
+        await asyncio.sleep(0.01)
+        fresh = time.monotonic() - steer["t"] < 0.5  # phone stopped sending -> straighten up
+        v = steer["v"] if fresh else 0.0
+        if PAD["pad"] is not None and steer_keys()["mode"] == "pad":
+            if steer["held"]:  # coming from keyboard mode: let go of the steering key
+                try:
+                    game_key(_vk(steer_keys()[steer["held"]]), False)
+                except Exception:
+                    pass
+                steer["held"] = None
+            PAD["lx"] = v
+            if time.monotonic() - PAD["pt"] > 1.5:  # phone resends held pedals every 0.4 s; silence = let go
+                PAD["rt"] = PAD["lt"] = 0.0
+            pad_push()
+            continue
+        mag = abs(v)
+        side = "right" if v > 0 else "left"
+        if mag < 0.08:
+            want = None
+        elif mag > 0.85:
+            want = side
+        else:
+            want = side if (time.monotonic() % period) / period < mag else None
+        if want != steer["held"]:
+            keys = steer_keys()
+            try:
+                if steer["held"]:
+                    game_key(_vk(keys[steer["held"]]), False)
+                if want:
+                    game_key(_vk(keys[want]), True)
+            except Exception as exc:
+                log(f"[steering] {exc}")
+            steer["held"] = want
+
+
+_last_click = {"t": 0.0}
+
+
+_blocked_note = {"t": 0.0}
+
+
+def handle_input(msg):
+    t = msg.get("t")
+    if t == "k":
+        return  # keep-awake tick from the phone (stops Android's Wi-Fi power saving adding lag) - nothing to do
+    if screen_is_off():
+        # never wake the laptop from the phone by accident; let go of anything held, ignore the rest
+        if t == "steer":
+            steer["v"] = 0.0
+            return
+        elif t == "pedal" and not msg.get("down"):
+            pass  # releasing is always allowed
+        else:
+            if time.monotonic() - _blocked_note["t"] > 60:
+                _blocked_note["t"] = time.monotonic()
+                log("[screen] ignoring touchpad/keyboard input - laptop screen is off or lid is closed")
+            return
+    if t == "click":
+        now = time.monotonic()
+        if now - _last_click["t"] < 0.10:  # two clicks within 100 ms can't be a human - it's a duplicate
+            return
+        _last_click["t"] = now
+    if t == "move":
+        mouse_move(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
+    elif t == "click":
+        mouse_click("right" if msg.get("b") == "right" else "left")
+    elif t == "down":
+        mouse_button(True)
+    elif t == "up":
+        mouse_button(False)
+    elif t == "scroll":
+        mouse_scroll(int(msg.get("dy", 0)), int(msg.get("dx", 0)))
+    elif t == "zoom":
+        zoom(int(msg.get("d", 1)))
+    elif t == "steer":
+        steer["v"] = max(-1.0, min(1.0, float(msg.get("v", 0))))
+        steer["t"] = time.monotonic()
+    elif t == "pedal":
+        name = str(msg.get("k"))
+        if name in ("gas", "brake") and pad_mode():
+            val = msg.get("v")
+            val = (1.0 if msg.get("down") else 0.0) if val is None else max(0.0, min(1.0, float(val)))
+            PAD["rt" if name == "gas" else "lt"] = val
+            PAD["pt"] = time.monotonic()
+            pad_push()
+        elif name in ("gas", "brake", "nitro", "respawn") and steer_keys()[name]:
+            down = bool(msg.get("down"))
+            game_key(_vk(steer_keys()[name]), down)
+            (steer["pedals"].add if down else steer["pedals"].discard)(name)
+    elif t == "text":
+        type_text(str(msg.get("s", "")))
+    elif t == "key":
+        name = str(msg.get("k", ""))
+        if name in VK:
+            key_tap(VK[name])
+        elif name in COMBOS:
+            key_tap(*COMBOS[name])
+
+
+async def api_ws(request):
+    """Live connection for the touchpad and keyboard (much faster than one request per movement)."""
+    ws = web.WebSocketResponse(heartbeat=20)
+    await ws.prepare(request)
+    via = "Wi-Fi link" if _local_port(request) == LAN_TOUCHPAD_PORT else "cable/ADB"
+    log(f"[touchpad] phone connected ({via})")
+    count = 0
+    try:
+        async for msg in ws:
+            if msg.type != WSMsgType.TEXT:
+                continue
+            try:
+                data = json.loads(msg.data)
+                for m in (data if isinstance(data, list) else [data]):
+                    if m.get("t") != "k":  # keep-awake ticks aren't real input
+                        count += 1
+                    handle_input(m)
+            except Exception as exc:
+                log(f"[touchpad] {type(exc).__name__}: {exc}")
+    finally:
+        log(f"[touchpad] phone disconnected ({via}, {count} inputs)")
+        try:
+            mouse_button(False)  # never leave the left button stuck down if the phone disconnects mid-drag
+            release_all_game_keys()  # ...or a steering/gas key held down
+        except Exception:
+            pass
+    return ws
+
+
+# ---- brightness (laptop screen, through Windows' WMI)
+def _ps_brightness_get():
+    out = _run_ps("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop "
+                  "| Select-Object -First 1).CurrentBrightness")
+    return int(out) if out.strip().isdigit() else None
+
+
+def _ps_brightness_set(level):
+    level = max(0, min(100, int(level)))
+    _run_ps("Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop "
+            f"| Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{{Timeout=1; Brightness={level}}} | Out-Null")
+
+
+async def brightness_loop():
+    if os.name != "nt":
+        state["brightness"] = None
+        return
+    loop = asyncio.get_running_loop()
+    first = True
+    while True:
+        try:
+            level = await loop.run_in_executor(None, _ps_brightness_get)
+        except Exception:
+            level = None
+        state["brightness"] = level
+        if first:
+            state["status"]["brightness"] = "ok" if level is not None else "not supported on this screen"
+            first = False
+            if level is None:
+                return  # e.g. desktop monitor without WMI brightness - stop asking
+        await asyncio.sleep(15)
+
+
+async def api_brightness(request):
+    try:
+        level = int(float((await request.json())["level"]))
+    except Exception:
+        return web.json_response({"ok": False, "error": "send {\"level\": 0-100}"}, status=400)
+    if state.get("brightness") is None:
+        return web.json_response({"ok": False, "error": "Brightness isn't supported on this screen"}, status=503)
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, _ps_brightness_set, level)
+        state["brightness"] = max(0, min(100, level))
+        return web.json_response({"ok": True})
+    except Exception as exc:
+        log(f"[brightness] failed: {exc}")
+        return web.json_response({"ok": False, "error": "Couldn't change brightness"}, status=500)
+
+
+
+
+# ---------------------------------------------------------------- web server
+def load_key():
+    if TOKEN_FILE.exists():
+        key = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if key:
+            return key
+    key = secrets.token_urlsafe(16)  # 128-bit; older installs keep their existing key
+    TOKEN_FILE.write_text(key, encoding="utf-8")
+    return key
+
+
+KEY = load_key()
+
+
+def _local_port(request):
+    try:
+        return request.transport.get_extra_info("sockname")[1]
+    except Exception:
+        return None
+
+
+_CORS = {"Access-Control-Allow-Origin": PAGE_ORIGIN, "Access-Control-Allow-Headers": "X-Key, X-Display, X-Have, Content-Type",
+         "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Max-Age": "600", "Vary": "Origin"}
+
+
+ALLOWED_ORIGINS = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
+
+
+def _is_tailnet(ip):
+    """Tailscale gives every device an address in 100.64.0.0/10 (or fd7a:115c:a1e0::/48)."""
+    import ipaddress
+    try:
+        addr = ipaddress.ip_address((ip or "").split("%")[0])
+    except ValueError:
+        return False
+    return addr in ipaddress.ip_network("100.64.0.0/10") or addr in ipaddress.ip_network("fd7a:115c:a1e0::/48")
+
+
+def tailscale_ip():
+    """This laptop's Tailscale address, or None if Tailscale isn't installed/connected."""
+    for name, addrs in psutil.net_if_addrs().items():
+        for a in addrs:
+            if a.family == socket.AF_INET and _is_tailnet(a.address):
+                return a.address
+    return None
+
+
+REMOTE_PATHS = ("/", "/manifest.json", "/sw.js", "/icon-192.png", "/icon-512.png")
+
+
+@web.middleware
+async def remote_guard(request, handler):
+    """Remote mode (port 8767): only devices on your own Tailscale network, only the dashboard + /api,
+    and the key is needed even to see the page. Setup pages (Spotify, GitHub) stay laptop-only."""
+    if _local_port(request) != REMOTE_PORT:
+        return await handler(request)
+    if not _is_tailnet(request.remote):
+        log(f"[remote] refused {request.remote} (not one of your Tailscale devices)")
+        raise web.HTTPForbidden()
+    if not allowed("remote"):
+        return web.Response(status=403, text="Remote mode is switched off in Settings > Laptop access on the dashboard.")
+    if not (request.path.startswith("/api/") or request.path in REMOTE_PATHS):
+        raise web.HTTPNotFound()
+    if request.path == "/" and not secrets.compare_digest(request.query.get("key", ""), KEY):
+        return web.Response(status=401, text="Open the link with your dashboard key (see README: Remote mode).")
+    return await handler(request)
+
+
+@web.middleware
+async def host_origin_guard(request, handler):
+    """Blocks two browser tricks: DNS rebinding (a website pretending to be this computer - caught by
+    the Host header) and cross-site requests (another website pressing our buttons - caught by Origin)."""
+    host = (request.headers.get("Host") or "").lower()
+    port = _local_port(request)
+    if port == LAN_TOUCHPAD_PORT:
+        ok_host = re.fullmatch(r"\d+\.\d+\.\d+\.\d+:%d" % LAN_TOUCHPAD_PORT, host) is not None
+    elif port == REMOTE_PORT:  # the Tailscale IP or its MagicDNS name (laptop.tailnet-name.ts.net)
+        ok_host = re.fullmatch(r"(100\.\d+\.\d+\.\d+|[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net):%d" % REMOTE_PORT, host) is not None
+        origin = request.headers.get("Origin")
+        if ok_host and origin and origin != f"http://{host}" and (request.method not in ("GET", "HEAD", "OPTIONS") or request.path == "/api/ws"):
+            log(f"[security] blocked remote {request.method} {request.path} from {origin[:60]}")
+            raise web.HTTPForbidden()
+        if ok_host:
+            return await handler(request)
+    else:
+        ok_host = host in (f"localhost:{PORT}", f"127.0.0.1:{PORT}", "localhost", "127.0.0.1")
+    if not ok_host:
+        log(f"[security] blocked request with unexpected Host '{host[:60]}'")
+        raise web.HTTPMisdirectedRequest()
+    origin = request.headers.get("Origin")
+    changes_something = request.method not in ("GET", "HEAD", "OPTIONS") or request.path == "/api/ws"
+    if origin and changes_something and origin not in ALLOWED_ORIGINS:
+        log(f"[security] blocked {request.method} {request.path} from another website ({origin[:60]})")
+        raise web.HTTPForbidden()
+    return await handler(request)
+
+
+@web.middleware
+async def lan_guard(request, handler):
+    """Anything arriving on the Wi-Fi port must be dashboard data (/api/...) requested by the phone itself."""
+    if _local_port(request) != LAN_TOUCHPAD_PORT:
+        return await handler(request)
+    phone = _load_phone_ip()
+    if not phone or request.remote != phone:
+        log(f"[wifi-link] refused connection from {request.remote} (only the phone {phone} is allowed)")
+        raise web.HTTPForbidden()
+    if not request.path.startswith("/api/"):
+        raise web.HTTPNotFound()
+    if request.method == "OPTIONS":  # browser pre-check before a cross-address request
+        return web.Response(status=204, headers=_CORS)
+    try:
+        resp = await handler(request)
+    except web.HTTPException as exc:
+        exc.headers.update(_CORS)
+        raise
+    if not resp.prepared:  # websockets are already started; normal replies get the CORS headers
+        resp.headers.update(_CORS)
+    return resp
+
+
+@web.middleware
+async def auth(request, handler):
+    if request.path.startswith("/api/"):
+        given = request.headers.get("X-Key") or request.query.get("key", "")
+        if not secrets.compare_digest(given, KEY):
+            return web.json_response({"error": "bad key"}, status=401)
+    return await handler(request)
+
+
+async def page(_request):
+    return web.FileResponse(HERE / "dashboard.html", headers={"Cache-Control": "no-store"})
+
+
+MANIFEST = {
+    "name": "The DeskBoard",
+    "short_name": "DeskBoard",
+    "start_url": "/?source=app",
+    "scope": "/",
+    "display": "fullscreen",
+    "orientation": "landscape",
+    "background_color": "#07080c",
+    "theme_color": "#07080c",
+    "icons": [
+        {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+        {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+    ],
+}
+APP_FLAG = HERE / "app_installed.flag"
+
+
+async def manifest(_request):
+    return web.json_response(MANIFEST, content_type="application/manifest+json")
+
+
+def static_file(name, ctype):
+    async def handler(_request):
+        return web.FileResponse(HERE / name, headers={"Content-Type": ctype, "Cache-Control": "no-cache"})
+    return handler
+
+
+async def api_state(request):
+    # once the phone opens the installed app, stop popping the page open in Chrome on reconnect
+    if request.headers.get("X-Display") == "app" and not APP_FLAG.exists():
+        try:
+            APP_FLAG.write_text("1", encoding="utf-8")
+            log("[app] dashboard is running as an installed app - auto-open in Chrome turned off")
+        except Exception:
+            pass
+    try:
+        ui_version = int((HERE / "dashboard.html").stat().st_mtime)
+    except Exception:
+        ui_version = 0
+    remote = _local_port(request) == REMOTE_PORT
+    lan = None if remote else laptop_ip_for(_load_phone_ip())
+    lan_base = f"http://{lan}:{LAN_TOUCHPAD_PORT}" if lan else None
+    out = {**state, "server_time": time.time(), "ui_version": ui_version, "lan_base": lan_base, "remote": remote,
+           "remote_url": f"http://{REMOTE['ip']}:{REMOTE_PORT}" if REMOTE.get("ip") else None,
+           "steer_keys": steer_keys(), "display": display_status(), "settings": SETTINGS,
+           "pad": {"ok": PAD["pad"] is not None, "installed": pad_installed(), "why": PAD["why"]}}
+    # Bandwidth saver: slow-changing parts are only sent when they changed since the phone's last copy.
+    have = dict(part.split("=", 1) for part in (request.headers.get("X-Have") or "").split(";") if "=" in part)
+    hashes = {}
+    for k in SLOW_KEYS:
+        if k in out:
+            h = hashlib.md5(json.dumps(out[k], sort_keys=True, default=str).encode()).hexdigest()[:12]
+            hashes[k] = h
+            if have.get(k) == h:
+                del out[k]
+    out["_h"] = hashes
+    return web.json_response(out)
+
+
+SLOW_KEYS = ("games", "shortcuts", "notifications", "spotify", "weather", "steer_keys", "pad", "status", "github",
+             "settings")
+
+
+async def api_art(_request):
+    if not art["bytes"]:
+        raise web.HTTPNotFound()
+    return web.Response(body=art["bytes"], content_type=art["mime"],
+                        headers={"Cache-Control": "private, max-age=86400"})
+
+
+async def api_media(request):
+    action = request.match_info["action"]
+    if not HAVE_MEDIA:
+        return web.json_response({"ok": False, "error": "media not available"}, status=503)
+    try:
+        manager = await MediaManager.request_async()
+        session = manager.get_current_session()
+        if session is None:
+            log(f"[button] {action} -> nothing playing on the laptop")
+            return web.json_response({"ok": False, "error": "nothing playing"})
+        app_name = _app_name(session.source_app_user_model_id)
+        if action == "toggle":
+            ok = await session.try_toggle_play_pause_async()
+        elif action == "next":
+            ok = await session.try_skip_next_async()
+        elif action == "prev":
+            ok = await session.try_skip_previous_async()
+        else:
+            return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+        log(f"[button] {action} -> {app_name}: {'done' if ok else 'app refused'}")
+        return web.json_response({"ok": bool(ok)})
+    except Exception as exc:
+        log(f"[button] {action} failed: {exc}")
+        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+
+# ---------------------------------------------------------------- USB link (adb reverse)
+def find_adb():
+    """adb.exe locations, in order: DD_ADB, this folder's platform-tools, Desktop\\platform-tools, PATH."""
+    candidates = [
+        os.environ.get("DD_ADB", ""),
+        str(HERE / "platform-tools" / "adb.exe"),
+        str(Path.home() / "Desktop" / "platform-tools" / "adb.exe"),
+        str(Path.home() / "OneDrive" / "Desktop" / "platform-tools" / "adb.exe"),
+        shutil.which("adb") or "",
+    ]
+    return next((c for c in candidates if c and Path(c).is_file()), None)
+
+
+ADB_NOW = {"adb": None, "serial": None}  # how usb_loop currently reaches the phone (for the Wi-Fi check)
+
+# ---- phone Wi-Fi check: signal strength (from the phone) + ping laptop -> phone (20 x)
+WIFI_CHECK = {"running": False}
+
+
+def _wifi_verdict(rssi, freq, loss, avg, jitter):
+    tips = []
+    if rssi is not None:
+        if rssi <= -75:
+            tips.append("Weak signal - move the phone closer to the router or clear the line of sight.")
+        elif rssi <= -67:
+            tips.append("Signal is only fair - a little closer to the router would help.")
+    if loss and loss >= 5:
+        tips.append("Packets are being lost - usually interference or a busy 2.4 GHz channel.")
+    if jitter is not None and jitter > 30:
+        tips.append("Delay jumps around a lot - other devices or a crowded channel on 2.4 GHz.")
+    if avg is not None and avg > 60 and not tips:
+        tips.append("Slow replies - the router may be busy; try a different 2.4 GHz channel (1, 6 or 11).")
+    good = not tips
+    return ("Good" if good else "Weak" if (rssi is not None and rssi <= -75) or (loss or 0) >= 10 else "OK"), \
+        tips or ["Looks healthy. If it still lags, plug the cable in for the touchpad."]
+
+
+async def _run_wifi_check():
+    WIFI_CHECK.clear()
+    WIFI_CHECK.update(running=True, at=None)
+    res = {"rssi": None, "speed": None, "freq": None, "ssid": None, "avg": None, "jitter": None, "loss": None, "max": None}
+    try:
+        adb, serial = ADB_NOW.get("adb"), ADB_NOW.get("serial")
+        if adb and serial:
+            _, out = await _adb(adb, "-s", serial, "shell", "dumpsys wifi | grep -m1 'mWifiInfo'", timeout=10)
+            for key, rx in (("rssi", r"RSSI: (-?\d+)"), ("speed", r"Link speed: (\d+)"), ("freq", r"Frequency: (\d+)")):
+                m = re.search(rx, out)
+                if m:
+                    res[key] = int(m.group(1))
+            m = re.search(r'SSID: "?([^",]+)"?,', out)
+            if m:
+                res["ssid"] = m.group(1)
+        ip = _load_phone_ip()
+        if ip and os.name == "nt":
+            extra = {"creationflags": 0x08000000}
+            proc = await asyncio.create_subprocess_exec("ping", "-n", "20", "-w", "1000", ip,
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, **extra)
+            out, _ = await asyncio.wait_for(proc.communicate(), 40)
+            text = out.decode(errors="replace")
+            times = [int(t) for t in re.findall(r"time[=<](\d+)ms", text)]
+            res["loss"] = round(100 * (20 - len(times)) / 20)
+            if times:
+                res["avg"] = round(sum(times) / len(times))
+                res["max"] = max(times)
+                res["jitter"] = round(sum(abs(a - b) for a, b in zip(times, times[1:])) / max(1, len(times) - 1))
+        verdict, tips = _wifi_verdict(res["rssi"], res["freq"], res["loss"], res["avg"], res["jitter"])
+        WIFI_CHECK.update(res, verdict=verdict, tips=tips, at=time.time(),
+                          note=None if ADB_NOW.get("serial") else "Signal strength needs the phone connected through adb.")
+        log(f"[wifi-check] {verdict}: signal {res['rssi']} dBm, link {res['speed']} Mbps, {res['freq']} MHz, "
+            f"ping to phone avg {res['avg']} ms / max {res['max']} / jitter {res['jitter']} / loss {res['loss']}%")
+    except Exception as exc:
+        WIFI_CHECK.update(error="Check failed - try again", at=time.time())
+        log(f"[wifi-check] failed: {exc.__class__.__name__}: {exc}")
+    finally:
+        WIFI_CHECK["running"] = False
+
+
+async def api_wifi_check(request):
+    if request.method == "POST":
+        if WIFI_CHECK.get("running"):
+            return web.json_response({"ok": False, "error": "Already running"}, status=409)
+        asyncio.create_task(_run_wifi_check())
+        return web.json_response({"ok": True})
+    return web.json_response(WIFI_CHECK)
+
+
+PHONE_FILE = HERE / "phone.json"   # remembers the phone's Wi-Fi address for wireless mode
+ADB_TCP_PORT = 5555
+
+
+def _load_phone_ip():
+    try:
+        ip = json.loads(PHONE_FILE.read_text(encoding="utf-8")).get("ip")
+        return ip if ip and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", ip) else None
+    except Exception:
+        return None
+
+
+def _save_phone_ip(ip):
+    try:
+        PHONE_FILE.write_text(json.dumps({"ip": ip}), encoding="utf-8")
+    except Exception:
+        pass
+
+
+async def _adb(adb, *args, timeout=15):
+    extra = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
+    proc = await asyncio.create_subprocess_exec(
+        adb, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, **extra)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return 124, "timeout"
+    return proc.returncode, out.decode(errors="replace").strip()
+
+
+async def _adb_devices(adb):
+    _, out = await _adb(adb, "devices")
+    found = {}
+    for line in out.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 2:
+            found[parts[0]] = parts[1]  # serial -> device / unauthorized / offline
+    return found
+
+
+async def usb_loop():
+    """Keeps 'adb reverse' active so the phone can open http://localhost:8765 - over the USB cable,
+    or over Wi-Fi (wireless ADB) when unplugged. Wireless mode is switched on automatically whenever
+    the phone is plugged in, and stays on until the phone restarts."""
+    adb = find_adb()
+    if not adb:
+        log("[USB] adb.exe not found - USB mode off. Put the platform-tools folder inside this folder.")
+        return
+    log(f"[USB] using {adb}")
+    phone_ip = _load_phone_ip()
+    last, opened, next_wifi_try = None, False, 0.0
+    while True:
+        if not Path(adb).is_file():  # folder was moved - look again
+            found = find_adb()
+            if found and found != adb:
+                adb = found
+                log(f"[USB] adb moved - now using {adb}")
+        links, notes, any_serial = [], [], None
+        try:
+            devs = await _adb_devices(adb)
+
+            # ---- USB cable
+            for serial, st in devs.items():
+                if ":" in serial:
+                    continue  # that's a Wi-Fi connection
+                if st == "unauthorized":
+                    notes.append("tap Allow on the phone")
+                    continue
+                if st != "device":
+                    continue
+                # learn the phone's current Wi-Fi address
+                _, out = await _adb(adb, "-s", serial, "shell", "ip -f inet addr show wlan0")
+                m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+                if m and m.group(1) != phone_ip:
+                    phone_ip = m.group(1)
+                    _save_phone_ip(phone_ip)
+                    log(f"[Wi-Fi] phone's Wi-Fi address is {phone_ip}")
+                # switch on wireless ADB (lasts until the phone restarts)
+                if phone_ip:
+                    _, port = await _adb(adb, "-s", serial, "shell", "getprop service.adb.tcp.port")
+                    if port.strip() != str(ADB_TCP_PORT):
+                        await _adb(adb, "-s", serial, "tcpip", str(ADB_TCP_PORT))
+                        log("[Wi-Fi] wireless mode switched on (stays on until the phone restarts)")
+                        next_wifi_try = 0.0
+                        await asyncio.sleep(3)
+                code, _ = await _adb(adb, "-s", serial, "reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+                if code == 0:
+                    links.append("USB")
+                    any_serial = any_serial or serial
+
+            # ---- Wi-Fi (wireless ADB)
+            if phone_ip:
+                wserial = f"{phone_ip}:{ADB_TCP_PORT}"
+                if devs.get(wserial) != "device" and time.monotonic() >= next_wifi_try:
+                    if wserial in devs:
+                        await _adb(adb, "disconnect", wserial)  # clear a stale/offline entry
+                    await _adb(adb, "connect", wserial, timeout=6)
+                    devs = await _adb_devices(adb)
+                    if devs.get(wserial) != "device":
+                        next_wifi_try = time.monotonic() + 15  # phone away/asleep - don't hammer it
+                if devs.get(wserial) == "device":
+                    code, _ = await _adb(adb, "-s", wserial, "reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+                    if code == 0:
+                        links.append("Wi-Fi")
+                        any_serial = any_serial or wserial
+                elif devs.get(wserial) == "unauthorized":
+                    notes.append("tap Allow on the phone for Wi-Fi")
+
+            ADB_NOW.update(adb=adb, serial=any_serial)
+            if links:
+                if not opened and not APP_FLAG.exists():
+                    await _adb(adb, "-s", any_serial, "shell", "am", "start", "-a", "android.intent.action.VIEW",
+                               "-d", f"http://localhost:{PORT}/?key={KEY}")
+                    opened = True
+                msg = "phone connected via " + " + ".join(links)
+                state["link"] = {"usb": "USB" in links, "wifi": "Wi-Fi" in links}
+            else:
+                opened = False
+                state["link"] = {"usb": False, "wifi": False}
+                msg = "waiting for phone (" + ("; ".join(notes) if notes else
+                      "plug in USB" + (f", or Wi-Fi at {phone_ip}" if phone_ip else "")) + ")"
+        except Exception as exc:
+            msg = f"adb error: {exc}"
+        if msg != last:
+            log(f"[USB] {msg}")
+            last = msg
+        await asyncio.sleep(4)
+
+
+REMOTE = {"ip": None}
+POWER = {"pending": None}
+
+
+async def api_power(request):
+    """Sleep / shut down (30 s delay, cancellable) / cancel. Asked from the phone with a confirm step."""
+    name = request.match_info["name"]
+    if name != "cancel" and not allowed("power"):  # cancelling a shutdown always works
+        return web.json_response({"ok": False, "error": "Sleep & Shut down are off in Settings"}, status=403)
+    if os.name != "nt":
+        return web.json_response({"ok": False, "error": "Windows only"}, status=503)
+    flags = {"creationflags": 0x08000000}
+    try:
+        if name == "shutdown":
+            await asyncio.create_subprocess_exec("shutdown", "/s", "/t", "30", "/c",
+                                                  "Shutting down in 30 seconds (from your phone).", **flags)
+            POWER["pending"] = time.time() + 30
+        elif name == "cancel":
+            await asyncio.create_subprocess_exec("shutdown", "/a", **flags)
+            POWER["pending"] = None
+        elif name == "sleep":
+            import ctypes
+            # SetSuspendState(hibernate=False, force=False, disableWakeEvents=False): normal sleep
+            asyncio.get_running_loop().call_later(1.0, lambda: ctypes.windll.powrprof.SetSuspendState(False, False, False))
+        else:
+            return web.json_response({"ok": False, "error": "Unknown"}, status=404)
+        log(f"[power] {name} (from {'remote' if _local_port(request) == REMOTE_PORT else 'phone'})")
+        return web.json_response({"ok": True})
+    except Exception as exc:
+        log(f"[power] {name} failed: {exc}")
+        return web.json_response({"ok": False, "error": "Windows didn't allow that"}, status=500)
+
+
+# ---- unlock alert: a push notification to your phone (ntfy app) whenever the laptop is unlocked
+ALERTS = {"was_locked": None}
+
+
+def alert_topic():
+    """A long random topic name acts as the password for your alerts; made once, kept in alerts.json."""
+    f = HERE / "alerts.json"
+    try:
+        cfg = json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        cfg = {}
+    if not cfg.get("topic"):
+        cfg = {"topic": "dd-" + secrets.token_urlsafe(18).replace("_", "x").replace("-", "y"), "unlock_alert": True}
+        f.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return cfg
+
+
+async def alerts_loop():
+    async with ClientSession(timeout=ClientTimeout(total=10)) as http:
+        while True:
+            await asyncio.sleep(3)
+            locked = (state.get("system") or {}).get("locked")
+            if locked is None:
+                continue
+            was = ALERTS["was_locked"]
+            ALERTS["was_locked"] = locked
+            if was is True and locked is False:
+                cfg = alert_topic()
+                if not cfg.get("unlock_alert", True):
+                    continue
+                when = time.strftime("%I:%M %p").lstrip("0")
+                try:
+                    await http.post(f"https://ntfy.sh/{cfg['topic']}", data=f"Your laptop was unlocked at {when}.".encode(),
+                                    headers={"Title": "Laptop unlocked", "Tags": "unlock", "Priority": "high"})
+                    log("[alerts] unlock alert sent")
+                except Exception as exc:
+                    log(f"[alerts] couldn't send ({exc.__class__.__name__})")
+
+
+async def api_alerts(request):
+    cfg = alert_topic()
+    if request.method == "POST":
+        try:
+            on = bool((await request.json()).get("on"))
+        except Exception:
+            return web.json_response({"ok": False}, status=400)
+        cfg["unlock_alert"] = on
+        (HERE / "alerts.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        log(f"[alerts] unlock alert {'on' if on else 'off'}")
+    return web.json_response({"ok": True, "topic": cfg["topic"], "on": cfg.get("unlock_alert", True)})
+
+
+# ---- Peek: a screenshot of the laptop screen, on request. The laptop shows a small notice each time.
+def _peek_notice():
+    """A small 'screen viewed from your phone' message for 3 s in the corner of the laptop screen."""
+    import threading
+
+    def run():
+        try:
+            import tkinter as tk
+            w = tk.Tk()
+            w.overrideredirect(True)
+            w.attributes("-topmost", True)
+            w.attributes("-alpha", 0.92)
+            w.configure(bg="#111317")
+            tk.Label(w, text="\U0001F4F1  Screen viewed from your phone", fg="#F2F4F7", bg="#111317",
+                     font=("Segoe UI", 11), padx=16, pady=10).pack()
+            w.update_idletasks()
+            x = w.winfo_screenwidth() - w.winfo_width() - 24
+            w.geometry(f"+{x}+24")
+            w.after(3000, w.destroy)
+            w.mainloop()
+        except Exception:
+            try:  # no tkinter: fall back to a standard Windows message that closes itself after 3 s
+                import ctypes
+                ctypes.windll.user32.MessageBoxTimeoutW(None, "Screen viewed from your phone", "The DeskBoard", 0x40040, 0, 3000)
+            except Exception:
+                pass
+    threading.Thread(target=run, daemon=True).start()
+
+
+_last_notice = {"t": 0.0}
+
+
+def _grab_jpeg(width):
+    from PIL import ImageGrab
+    import io
+    img = ImageGrab.grab(all_screens=False)
+    if img.width > width:
+        img = img.resize((width, round(img.height * width / img.width)))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=62, optimize=True)
+    return buf.getvalue()
+
+
+async def api_peek(request):
+    if not allowed("peek"):
+        return web.json_response({"ok": False, "error": "Peek is off in Settings"}, status=403)
+    if os.name != "nt":
+        return web.json_response({"ok": False, "error": "Windows only"}, status=503)
+    if is_locked():
+        return web.json_response({"ok": False, "error": "The laptop is locked - nothing to show"}, status=409)
+    if screen_is_off():
+        return web.json_response({"ok": False, "error": "The laptop screen is off or the lid is closed"}, status=409)
+    try:
+        width = max(480, min(1600, int(request.query.get("w", 1280))))
+    except ValueError:
+        width = 1280
+    try:
+        data = await asyncio.get_running_loop().run_in_executor(None, _grab_jpeg, width)
+    except Exception as exc:
+        log(f"[peek] failed: {exc}")
+        return web.json_response({"ok": False, "error": "Couldn't capture the screen"}, status=500)
+    if time.time() - _last_notice["t"] > 20:  # once per viewing session, not on every auto-refresh
+        _last_notice["t"] = time.time()
+        _peek_notice()
+        log(f"[peek] screen viewed (from {'remote' if _local_port(request) == REMOTE_PORT else 'phone'})")
+    return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+async def api_action(request):
+    name = request.match_info["name"]
+    if os.name != "nt":
+        return web.json_response({"ok": False, "error": "Windows only"}, status=503)
+    try:
+        do_action(name)  # all instant calls; stays on this thread so the COM volume object is valid
+        log(f"[control] {name}")
+        return web.json_response({"ok": True})
+    except Exception as exc:
+        log(f"[control] {name} failed: {exc}")
+        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+
+async def api_volume(request):
+    try:
+        body = await request.json()
+        level = float(body["level"])
+    except Exception:
+        return web.json_response({"ok": False, "error": "send {\"level\": 0-100}"}, status=400)
+    if not HAVE_VOLUME:
+        return web.json_response({"ok": False, "error": "pycaw not installed"}, status=503)
+    try:
+        set_volume(level=level, mute=False if level > 0 else None)
+        state["volume"] = read_volume()
+        return web.json_response({"ok": True})
+    except Exception as exc:
+        log(f"[control] volume failed: {exc}")
+        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+
+async def api_launch(request):
+    items = load_shortcuts()
+    try:
+        item = items[int(request.match_info["idx"])]
+    except Exception:
+        return web.json_response({"ok": False, "error": "no such shortcut"}, status=404)
+    if item["target"] == "games:":
+        return web.json_response({"ok": True, "popup": "games"})
+    try:
+        target = resolve_target(item["target"])
+        await asyncio.get_running_loop().run_in_executor(None, os.startfile, target)
+        log(f"[shortcut] opened {item['name']}")
+        return web.json_response({"ok": True})
+    except Exception as exc:
+        log(f"[shortcut] {item['name']} failed: {exc}")
+        return web.json_response({"ok": False, "error": f"Couldn't open {item['name']}"}, status=500)
+
+
+async def api_icon(request):
+    kind, idx = request.match_info["kind"], request.match_info["idx"]
+    try:
+        path = ICONS[kind][int(idx)]
+    except Exception:
+        raise web.HTTPNotFound()
+    ctype = "image/jpeg" if str(path).lower().endswith(".jpg") else "image/png"
+    return web.FileResponse(path, headers={"Content-Type": ctype, "Cache-Control": "private, max-age=604800"})
+
+
+async def api_game(request):
+    try:
+        game = GAMES[int(request.match_info["idx"])]
+    except Exception:
+        return web.json_response({"ok": False, "error": "no such game"}, status=404)
+    try:
+        target = resolve_target(game["target"])
+        await asyncio.get_running_loop().run_in_executor(None, os.startfile, target)
+        log(f"[games] launched {game['name']}")
+        return web.json_response({"ok": True})
+    except Exception as exc:
+        log(f"[games] {game['name']} failed: {exc}")
+        return web.json_response({"ok": False, "error": f"Couldn't start {game['name']}"}, status=500)
+
+
+def laptop_ip_for(phone_ip):
+    """The laptop's address on the same network as the phone (falls back to the default route)."""
+    if phone_ip:
+        prefix = phone_ip.rsplit(".", 1)[0] + "."
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ip = info[4][0]
+                if ip.startswith(prefix):
+                    return ip
+        except Exception:
+            pass
+        ip = lan_ip()
+        if ip.startswith(prefix):
+            return ip
+    return None
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no packet is sent; just picks the Wi-Fi interface
+        return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+async def status_loop():
+    """Log whenever a data source changes state, so dashboard.log shows what's working."""
+    last = {}
+    while True:
+        for name, value in state["status"].items():
+            if value != "starting" and last.get(name) != value:
+                log(f"[{name}] {value}")
+                last[name] = value
+        await asyncio.sleep(2)
+
+
+async def start_background(app):
+    HTTP["session"] = ClientSession(timeout=ClientTimeout(total=10))
+    start_display_watch()
+    if steer_keys()["mode"] == "pad":
+        pad_get()  # controller mode was on last time: plug the virtual controller back in
+    app["tasks"] = [asyncio.create_task(c()) for c in (system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
+
+
+async def stop_background(app):
+    for task in app["tasks"]:
+        task.cancel()
+    if HTTP["session"]:
+        await HTTP["session"].close()
+    try:
+        (HERE / "dashboard.pid").unlink()
+    except Exception:
+        pass
+
+
+def say(text=""):
+    try:
+        print(text)
+    except Exception:
+        pass
+
+
+def _listen_socket():
+    """Windows: exclusive use (no other program can grab our port). Elsewhere: allow quick restarts."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name == "nt":
+        sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", -5), 1)
+    else:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    return sock
+
+
+def port_in_use(port):
+    with _listen_socket() as s:
+        try:
+            s.bind((HOST, port))
+            return False
+        except OSError:
+            return True
+
+
+def main():
+    if port_in_use(PORT):
+        log(f"already running (port {PORT} is in use) - not starting a second copy")
+        say(f"The DeskBoard is already running. Use 'Stop Dashboard.bat' first if you want to restart it.")
+        return
+    (HERE / "dashboard.pid").write_text(str(os.getpid()), encoding="utf-8")
+    app = web.Application(middlewares=[remote_guard, host_origin_guard, lan_guard, auth], client_max_size=8 * 1024 * 1024)  # signatures can be a few MB
+    app.router.add_get("/", page)
+    app.router.add_get("/api/state", api_state)
+    app.router.add_get("/manifest.json", manifest)
+    app.router.add_get("/sw.js", static_file("sw.js", "application/javascript"))
+    app.router.add_get("/icon-192.png", static_file("icon-192.png", "image/png"))
+    app.router.add_get("/icon-512.png", static_file("icon-512.png", "image/png"))
+    app.router.add_get("/api/art", api_art)
+    app.router.add_post("/api/media/{action}", api_media)
+    app.router.add_post("/api/action/{name}", api_action)
+    app.router.add_post("/api/volume", api_volume)
+    app.router.add_post("/api/launch/{idx}", api_launch)
+    app.router.add_post("/api/game/{idx}", api_game)
+    app.router.add_get("/api/icon/{kind}/{idx}", api_icon)
+    app.router.add_post("/api/spotify/{action}", api_spotify)
+    app.router.add_get("/api/spotify-playlists", api_spotify_playlists)
+    app.router.add_post("/api/spotify-playlist/{pid}/{action}", api_spotify_playlist_edit)
+    app.router.add_get("/api/ws", api_ws)
+    app.router.add_post("/api/brightness", api_brightness)
+    app.router.add_post("/api/steer-keys", api_steer_keys)
+    app.router.add_post("/api/speedtest", api_speedtest)
+    app.router.add_post("/api/mic", api_mic)
+    app.router.add_post("/api/power/{name}", api_power)
+    app.router.add_get("/api/settings", api_settings_get)
+    app.router.add_post("/api/settings", api_settings_save)
+    app.router.add_get("/api/geocode", api_geocode)
+    app.router.add_get("/api/peek", api_peek)
+    app.router.add_route("*", "/api/alerts", api_alerts)
+    app.router.add_post("/api/notif/clear", api_notif_clear)
+    app.router.add_route("*", "/api/wifi-check", api_wifi_check)
+    app.router.add_post("/api/github/refresh", api_github_refresh)
+    app.router.add_get("/github", github_page)
+    app.router.add_post("/github/setup", github_setup)
+    app.router.add_get("/api/processes", api_processes)
+    app.router.add_post("/api/process/end", api_process_end)
+    app.router.add_get("/spotify", spotify_page)
+    app.router.add_post("/spotify/setup", spotify_setup)
+    app.router.add_get("/spotify/login", spotify_login)
+    app.router.add_get("/spotify/callback", spotify_callback)
+    app.on_startup.append(start_background)
+    app.on_cleanup.append(stop_background)
+
+    say("=" * 60)
+    say(" The DeskBoard is running")
+    say(f" USB link (type on phone):   http://localhost:{PORT}/?key={KEY}")
+    if HOST != "127.0.0.1":
+        say(f" Wi-Fi link (same network):  http://{lan_ip()}:{PORT}/?key={KEY}")
+    say(f" Media controls: {'on' if HAVE_MEDIA else 'off (winrt not installed)'}")
+    say(f" Notifications:  {'checking...' if HAVE_NOTIF else 'off (winrt not installed)'}")
+    say(" Temps need LibreHardwareMonitor running with its web server on.")
+    say(" Press Ctrl+C to stop.")
+    say("=" * 60)
+    log(f"server starting on port {PORT}  (media={'on' if HAVE_MEDIA else 'off'}, "
+        f"notifications={'on' if HAVE_NOTIF else 'off'})")
+    socks = []
+    main_sock = _listen_socket()
+    main_sock.bind((HOST, PORT))
+    socks.append(main_sock)
+    try:
+        lan_sock = _listen_socket()
+        lan_sock.bind(("0.0.0.0", LAN_TOUCHPAD_PORT))
+        socks.append(lan_sock)
+        log(f"[wifi-link] direct Wi-Fi link listening on port {LAN_TOUCHPAD_PORT} (phone only)")
+    except OSError as exc:
+        log(f"[wifi-link] direct Wi-Fi link unavailable ({exc}) - using the ADB link")
+    ts_ip = tailscale_ip()
+    if ts_ip:
+        try:
+            remote_sock = _listen_socket()
+            remote_sock.bind((ts_ip, REMOTE_PORT))  # bound to the Tailscale address only - home Wi-Fi/internet can't reach it
+            socks.append(remote_sock)
+            REMOTE["ip"] = ts_ip
+            log(f"[remote] Remote mode on http://{ts_ip}:{REMOTE_PORT} (your Tailscale devices only)")
+        except OSError as exc:
+            log(f"[remote] couldn't start Remote mode ({exc})")
+    else:
+        log("[remote] Tailscale not running - Remote mode off")
+    web.run_app(app, sock=socks, print=None)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        import traceback
+        log("CRASH: " + "".join(traceback.format_exception(exc)))
+        raise
