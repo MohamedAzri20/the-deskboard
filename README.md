@@ -13,8 +13,8 @@ live stats, music, notifications, laptop controls, a touchpad and a tilt steerin
 
 | Page | What's on it |
 | --- | --- |
-| **Home** | Clock, date, weather, optional second clock, CPU / GPU / RAM / battery / network chips, music with album art, Windows notifications (clear one or all). While a game runs, the notifications card turns into **Game mode** (session time, CPU / GPU load and temps, RAM, ping). |
-| **Controls** | Volume, brightness, mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
+| **Home** | Clock, date, weather, optional second clock, CPU / GPU / RAM / battery / network chips, music with album art, Windows notifications (clear one or all). While a game runs, the notifications card turns into **Game mode** (session time, CPU / GPU load and temps, RAM, ping), and the phone offers to switch to it (5 s countdown with Stay, back to where you were when you quit). |
+| **Controls** | Volume, brightness, volume per app (like Windows' mixer), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
 | **Touchpad** | Touchpad and keyboard for the laptop. |
 | **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch, Settings. |
 
@@ -23,7 +23,8 @@ live stats, music, notifications, laptop controls, a touchpad and a tilt steerin
 
 ### Settings (on the phone)
 Show, hide and reorder pages and tools; hide cards and games; pick the weather city and °C / °F;
-Glass or Classic look; second clock; reduce motion; reset. Everything is saved on the laptop in
+Glass or Classic look; second clock; reduce motion; go back to the first page and dim the screen after
+a while without a touch; laptop battery reminders (unplug at 80–95%, plug in at 10–30%); reset. Everything is saved on the laptop in
 `settings.json`.
 
 ![Settings](docs/settings.jpg)
@@ -121,11 +122,15 @@ Found a security problem? Please open an issue without the details and ask for a
 - `server.py`: aiohttp server on the laptop. It reads stats (psutil, LibreHardwareMonitor), media and
   notifications (WinRT), volume (pycaw), and sends keyboard and mouse input (SendInput). It manages adb
   for USB and Wi-Fi.
-- `dashboard.html`: the whole phone app in one file. It polls `/api/state` every second, and only the
-  parts that changed are sent again. Touchpad and steering go over a WebSocket.
+- `dashboard.html`: the whole phone app in one file. One WebSocket carries touchpad and steering input to
+  the laptop and live updates back: the laptop sends only the parts that changed, as soon as they change.
+  If that connection drops, the phone falls back to asking `/api/state` every second.
 - Built to be light: about 80–150 MB RAM and 0–2% CPU on the laptop, no GPU use. The glass look uses a
-  backdrop blurred once instead of a live blur, so it stays smooth on old phones. Phone input is ignored
-  while the laptop screen is off or the lid is closed.
+  backdrop blurred once instead of a live blur, so it stays smooth on old phones. Heavier checks (process
+  list, brightness) only run while they're on screen. Phone input is ignored while the laptop screen is off
+  or the lid is closed.
+- If something goes wrong, `dashboard.log` has it: crashes, errors and freezes (with where it got stuck) are
+  all written there, even when it runs hidden.
 
 ## License
 [MIT](LICENSE). Copyright © 2026 Mohamed Azri.

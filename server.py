@@ -22,7 +22,11 @@ import re
 import secrets
 import shutil
 import socket
+import sys
+import threading
 import time
+import traceback
+import faulthandler
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,6 +60,62 @@ def log(msg):
             fh.write(line + "\n")
     except Exception:
         pass
+
+
+# ---- crash + freeze logging: started hidden there is no window, so anything that goes wrong must land in the log
+BEAT = {"t": time.monotonic(), "frozen": False}
+_FAULT_FH = None
+
+
+def _log_exception(prefix, exc_type, exc, tb):
+    text = "".join(traceback.format_exception(exc_type, exc, tb)).rstrip()
+    log(f"{prefix} {exc_type.__name__}: {exc}\n{text[-3000:]}")
+
+
+def install_crash_logging():
+    global _FAULT_FH
+    sys.excepthook = lambda t, e, tb: _log_exception("[crash]", t, e, tb)
+    threading.excepthook = lambda a: _log_exception(f"[crash] thread {a.thread.name if a.thread else '?'}:",
+                                                    a.exc_type, a.exc_value, a.exc_traceback)
+    try:  # hard crashes inside Python itself (e.g. a bad Windows call) are written straight to the log
+        _FAULT_FH = LOG_FILE.open("a", encoding="utf-8")
+        faulthandler.enable(_FAULT_FH, all_threads=True)
+    except Exception:
+        _FAULT_FH = None
+    threading.Thread(target=_watchdog, name="watchdog", daemon=True).start()
+
+
+def _watchdog():
+    """If the main loop stops ticking for 15 s the dashboard is frozen: log where every thread is stuck."""
+    while True:
+        time.sleep(5)
+        stuck = time.monotonic() - BEAT["t"]
+        if stuck > 15 and not BEAT["frozen"]:
+            BEAT["frozen"] = True
+            log(f"[watchdog] the dashboard has been frozen for {stuck:.0f} s - where each part is stuck:")
+            if _FAULT_FH:
+                try:
+                    faulthandler.dump_traceback(_FAULT_FH, all_threads=True)
+                    _FAULT_FH.flush()
+                except Exception:
+                    pass
+        elif stuck <= 15 and BEAT["frozen"]:
+            BEAT["frozen"] = False
+            log("[watchdog] the dashboard is responding again")
+
+
+async def heartbeat_loop():
+    while True:
+        BEAT["t"] = time.monotonic()
+        await asyncio.sleep(1)
+
+
+def _loop_exception(loop, context):
+    exc = context.get("exception")
+    if exc is not None:
+        _log_exception(f"[error] {context.get('message', 'background task')}:", type(exc), exc, exc.__traceback__)
+    else:
+        log(f"[error] {context.get('message')}")
 
 # ---------------------------------------------------------------- optional Windows APIs
 try:
@@ -761,6 +821,85 @@ def set_volume(level=None, mute=None):
         ep.SetMute(bool(mute), None)
 
 
+# ---- per-app volume (Windows volume mixer): one row per app, all of that app's sounds together
+APP_NAMES = {"chrome": "Chrome", "msedge": "Edge", "firefox": "Firefox", "brave": "Brave", "opera": "Opera",
+             "spotify": "Spotify", "discord": "Discord", "vlc": "VLC", "steam": "Steam", "steamwebhelper": "Steam",
+             "javaw": "Minecraft (Java)", "whatsapp": "WhatsApp", "ms-teams": "Teams", "teams": "Teams", "zoom": "Zoom",
+             "explorer": "Windows", "applicationframehost": "Windows app"}
+
+
+def _app_label(proc_name):
+    base = proc_name.rsplit(".", 1)[0]
+    return APP_NAMES.get(base.lower(), base[:1].upper() + base[1:])
+
+
+def _mixer_sessions():
+    for sess in AudioUtilities.GetAllSessions():
+        try:
+            proc = sess.Process
+            key = proc.name().lower() if proc else "_system"
+            yield key, proc, sess
+        except Exception:
+            continue
+
+
+def mixer_list():
+    apps = {}
+    for key, proc, sess in _mixer_sessions():
+        try:
+            vol = sess.SimpleAudioVolume
+            level, muted, active = round(vol.GetMasterVolume() * 100), bool(vol.GetMute()), sess.State == 1
+        except Exception:
+            continue
+        a = apps.setdefault(key, {"id": key, "name": _app_label(proc.name()) if proc else "System sounds",
+                                  "vol": 0, "muted": True, "active": False})
+        a["vol"] = max(a["vol"], level)
+        a["muted"] = a["muted"] and muted
+        a["active"] = a["active"] or active
+    return sorted(apps.values(), key=lambda a: (not a["active"], a["id"] == "_system", a["name"].lower()))
+
+
+def mixer_set(app_id, level=None, muted=None):
+    hit = 0
+    for key, _proc, sess in _mixer_sessions():
+        if key != app_id:
+            continue
+        vol = sess.SimpleAudioVolume
+        if level is not None:
+            vol.SetMasterVolume(max(0.0, min(1.0, level / 100)), None)
+        if muted is not None:
+            vol.SetMute(bool(muted), None)
+        hit += 1
+    return hit
+
+
+async def api_mixer(request):
+    if not HAVE_VOLUME:
+        return web.json_response({"ok": False, "error": "The mixer needs pycaw on Windows"}, status=503)
+    if request.method == "GET":
+        try:
+            return web.json_response({"ok": True, "apps": mixer_list()})
+        except Exception as exc:
+            log(f"[mixer] couldn't read apps: {exc}")
+            return web.json_response({"ok": False, "error": "Couldn't read the apps"}, status=500)
+    try:
+        body = await request.json()
+        app_id = str(body["id"])[:80]
+        level = None if body.get("vol") is None else float(body["vol"])
+        muted = None if body.get("muted") is None else bool(body["muted"])
+    except Exception:
+        return web.json_response({"ok": False, "error": "send {id, vol 0-100 and/or muted}"}, status=400)
+    try:
+        if not mixer_set(app_id, level, muted):
+            return web.json_response({"ok": False, "error": "That app isn't playing sound any more"}, status=404)
+        if muted is not None:
+            log(f"[mixer] {app_id} {'muted' if muted else 'unmuted'}")
+        return web.json_response({"ok": True})
+    except Exception as exc:
+        log(f"[mixer] couldn't change {app_id}: {exc}")
+        return web.json_response({"ok": False, "error": "Couldn't change that app"}, status=500)
+
+
 MIC = {"want_muted": None, "count": 0}  # what you last chose on the phone; a mic plugged in later gets the same
 
 
@@ -1264,7 +1403,12 @@ CLOCK2_IDS = ("America/New_York", "America/Chicago", "America/Denver", "America/
               "Europe/Berlin", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney")  # powerful features: off until switched on, and the laptop enforces them
 SETTINGS_DEFAULT = {"pages": list(PAGE_IDS), "hidden_pages": [], "tools": list(TOOL_IDS), "hidden_tools": [],
                     "hidden_cards": [], "hidden_games": [], "weather": None, "units": "c", "look": "glass",
-                    "reduce_motion": False, "clock2": "", "allow": {k: False for k in ALLOW_IDS}}
+                    "reduce_motion": False, "clock2": "", "idle_home": 0, "dim_after": 0,
+                    "auto_game": True, "batt_high": 0, "batt_low": 0, "allow": {k: False for k in ALLOW_IDS}}
+BATT_HIGH_CHOICES = (0, 80, 85, 90, 95)  # "unplug the charger" reminder at this % (0 = off)
+BATT_LOW_CHOICES = (0, 10, 15, 20, 25, 30)  # "plug in" warning at this % (0 = off)
+IDLE_CHOICES = (0, 1, 2, 5, 10)        # minutes without a touch before going back to the first page (0 = never)
+DIM_CHOICES = (0, 1, 2, 5, 10, 30)     # minutes without a touch before the screen dims (0 = never)
 
 
 def _order(value, known):
@@ -1278,6 +1422,10 @@ def _order(value, known):
 
 def _subset(value, known):
     return [v for v in known if isinstance(value, list) and v in value]
+
+
+def _choice(value, choices):
+    return value if type(value) is int and value in choices else 0  # type check: True/False aren't numbers here
 
 
 def clean_settings(raw):
@@ -1303,6 +1451,11 @@ def clean_settings(raw):
             "look": "classic" if raw.get("look") == "classic" else d["look"],
             "reduce_motion": raw.get("reduce_motion") is True,
             "clock2": raw.get("clock2") if raw.get("clock2") in CLOCK2_IDS else "",  # second clock in the top bar, "" = off
+            "idle_home": _choice(raw.get("idle_home"), IDLE_CHOICES),
+            "dim_after": _choice(raw.get("dim_after"), DIM_CHOICES),
+            "auto_game": raw.get("auto_game") is not False,  # show Game mode when a game starts (on unless switched off)
+            "batt_high": _choice(raw.get("batt_high"), BATT_HIGH_CHOICES),
+            "batt_low": _choice(raw.get("batt_low"), BATT_LOW_CHOICES),
             "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
 
 
@@ -2137,16 +2290,27 @@ def type_text(text):
 # Pick the keys on the phone (Steering wheel -> Keys); saved in shortcuts.json "steering". "" = pedal hidden.
 STEER_DEFAULT = {"left": "a", "right": "d", "gas": "up", "brake": "s", "nitro": "space", "respawn": "q", "mode": "keys"}
 steer = {"v": 0.0, "t": 0.0, "held": None, "pedals": set()}
+STEER_WAKE = asyncio.Event()  # set when the phone sends steering, so an idle steering loop reacts at once
+
+
+_STEER_CACHE = {"mtime": None, "keys": None}
 
 
 def steer_keys():
+    """Read from shortcuts.json only when it changes (the steering loop asks for this many times a second)."""
     try:
-        cfg = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8")).get("steering", {})
-    except Exception:
-        cfg = {}
-    keys = dict(STEER_DEFAULT)
-    keys.update({k: v.strip() for k, v in cfg.items() if k in STEER_DEFAULT and isinstance(v, str)})
-    return keys  # "" = this pedal isn't used (e.g. Asphalt accelerates by itself, so "gas": "")
+        mtime = SHORTCUTS_FILE.stat().st_mtime
+    except OSError:
+        mtime = None
+    if _STEER_CACHE["keys"] is None or mtime != _STEER_CACHE["mtime"]:
+        try:
+            cfg = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8")).get("steering", {})
+        except Exception:
+            cfg = {}
+        keys = dict(STEER_DEFAULT)
+        keys.update({k: v.strip() for k, v in cfg.items() if k in STEER_DEFAULT and isinstance(v, str)})
+        _STEER_CACHE.update({"mtime": mtime, "keys": keys})
+    return dict(_STEER_CACHE["keys"])  # "" = this pedal isn't used (e.g. Asphalt accelerates by itself, so "gas": "")
 
 
 STEER_CHOICES = {"gas": {"", "w", "up", "shift"}, "brake": {"s", "down", "ctrl"}, "nitro": {"space", "shift", "ctrl", "n"},
@@ -2198,6 +2362,7 @@ def release_all_game_keys():
 PAD = {"pad": None, "why": "", "tried": False, "lx": 0.0, "rt": 0.0, "lt": 0.0, "pt": 0.0, "sent": None}
 
 
+@functools.lru_cache(maxsize=1)
 @functools.lru_cache(maxsize=1)
 def pad_installed():  # checked once per run - restart the dashboard after installing
     import importlib.util
@@ -2252,7 +2417,18 @@ async def steering_loop():
     In between: the key is pressed for that fraction of every 60 ms - a gentle turn."""
     period = 0.06
     while True:
-        await asyncio.sleep(0.01)
+        idle = (time.monotonic() - steer["t"] > 1 and not steer["held"]
+                and (PAD["pad"] is None or not (PAD.get("lx") or PAD.get("rt") or PAD.get("lt"))))
+        if idle:  # nobody is steering: sleep until the phone sends something (was waking 100x a second)
+            try:
+                await asyncio.wait_for(STEER_WAKE.wait(), 0.5)
+            except asyncio.TimeoutError:
+                pass
+            STEER_WAKE.clear()
+            if time.monotonic() - steer["t"] > 1:
+                continue
+        else:
+            await asyncio.sleep(0.01)
         fresh = time.monotonic() - steer["t"] < 0.5  # phone stopped sending -> straighten up
         v = steer["v"] if fresh else 0.0
         if PAD["pad"] is not None and steer_keys()["mode"] == "pad":
@@ -2329,6 +2505,7 @@ def handle_input(msg):
     elif t == "steer":
         steer["v"] = max(-1.0, min(1.0, float(msg.get("v", 0))))
         steer["t"] = time.monotonic()
+        STEER_WAKE.set()
     elif t == "pedal":
         name = str(msg.get("k"))
         if name in ("gas", "brake") and pad_mode():
@@ -2355,8 +2532,10 @@ async def api_ws(request):
     """Live connection for the touchpad and keyboard (much faster than one request per movement)."""
     ws = web.WebSocketResponse(heartbeat=20)
     await ws.prepare(request)
-    via = "Wi-Fi link" if _local_port(request) == LAN_TOUCHPAD_PORT else "cable/ADB"
-    log(f"[touchpad] phone connected ({via})")
+    port = _local_port(request)
+    via = "Wi-Fi link" if port == LAN_TOUCHPAD_PORT else "Remote mode" if port == REMOTE_PORT else "cable/ADB"
+    push = asyncio.create_task(_push_state(ws, port == REMOTE_PORT)) if request.query.get("push") == "1" else None
+    log(f"[touchpad] phone connected ({via}{', live updates' if push else ''})")
     count = 0
     try:
         async for msg in ws:
@@ -2365,12 +2544,20 @@ async def api_ws(request):
             try:
                 data = json.loads(msg.data)
                 for m in (data if isinstance(data, list) else [data]):
-                    if m.get("t") != "k":  # keep-awake ticks aren't real input
+                    t = m.get("t")
+                    if t == "v":  # what the phone is showing
+                        VIEW.update({"at": time.monotonic(), "page": str(m.get("p") or "")[:12], "tool": str(m.get("tool") or "")[:12]})
+                        if VIEW["tool"] == "procs":
+                            procs["wanted"] = time.monotonic()
+                        continue
+                    if t != "k":  # keep-awake ticks aren't real input
                         count += 1
                     handle_input(m)
             except Exception as exc:
                 log(f"[touchpad] {type(exc).__name__}: {exc}")
     finally:
+        if push:
+            push.cancel()
         log(f"[touchpad] phone disconnected ({via}, {count} inputs)")
         try:
             mouse_button(False)  # never leave the left button stuck down if the phone disconnects mid-drag
@@ -2410,7 +2597,11 @@ async def brightness_loop():
             first = False
             if level is None:
                 return  # e.g. desktop monitor without WMI brightness - stop asking
-        await asyncio.sleep(15)
+        # reading brightness starts PowerShell, so only check often while the Controls page is on screen
+        for _ in range(120):
+            await asyncio.sleep(1)
+            if _ >= 14 and VIEW["page"] == "ctl" and viewer_active(15):
+                break
 
 
 async def api_brightness(request):
@@ -2591,6 +2782,31 @@ def static_file(name, ctype):
     return handler
 
 
+VIEW = {"at": 0.0, "page": None, "tool": None}  # what the phone is showing (sent over the live connection)
+
+
+def viewer_active(seconds=30):
+    """Is a phone looking at the dashboard right now? (background checks slow down when nobody is)"""
+    return time.monotonic() - VIEW["at"] < seconds
+
+
+def build_state(remote):
+    try:
+        ui_version = int((HERE / "dashboard.html").stat().st_mtime)
+    except Exception:
+        ui_version = 0
+    lan = None if remote else laptop_ip_for(_load_phone_ip())
+    lan_base = f"http://{lan}:{LAN_TOUCHPAD_PORT}" if lan else None
+    return {**state, "server_time": time.time(), "ui_version": ui_version, "lan_base": lan_base, "remote": remote,
+            "remote_url": f"http://{REMOTE['ip']}:{REMOTE_PORT}" if REMOTE.get("ip") else None,
+            "steer_keys": steer_keys(), "display": display_status(), "settings": SETTINGS,
+            "pad": {"ok": PAD["pad"] is not None, "installed": pad_installed(), "why": PAD["why"]}}
+
+
+def _part_hash(value):
+    return hashlib.md5(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
 async def api_state(request):
     # once the phone opens the installed app, stop popping the page open in Chrome on reconnect
     if request.headers.get("X-Display") == "app" and not APP_FLAG.exists():
@@ -2599,28 +2815,47 @@ async def api_state(request):
             log("[app] dashboard is running as an installed app - auto-open in Chrome turned off")
         except Exception:
             pass
-    try:
-        ui_version = int((HERE / "dashboard.html").stat().st_mtime)
-    except Exception:
-        ui_version = 0
-    remote = _local_port(request) == REMOTE_PORT
-    lan = None if remote else laptop_ip_for(_load_phone_ip())
-    lan_base = f"http://{lan}:{LAN_TOUCHPAD_PORT}" if lan else None
-    out = {**state, "server_time": time.time(), "ui_version": ui_version, "lan_base": lan_base, "remote": remote,
-           "remote_url": f"http://{REMOTE['ip']}:{REMOTE_PORT}" if REMOTE.get("ip") else None,
-           "steer_keys": steer_keys(), "display": display_status(), "settings": SETTINGS,
-           "pad": {"ok": PAD["pad"] is not None, "installed": pad_installed(), "why": PAD["why"]}}
+    VIEW["at"] = time.monotonic()
+    out = build_state(_local_port(request) == REMOTE_PORT)
     # Bandwidth saver: slow-changing parts are only sent when they changed since the phone's last copy.
     have = dict(part.split("=", 1) for part in (request.headers.get("X-Have") or "").split(";") if "=" in part)
     hashes = {}
     for k in SLOW_KEYS:
         if k in out:
-            h = hashlib.md5(json.dumps(out[k], sort_keys=True, default=str).encode()).hexdigest()[:12]
+            h = _part_hash(out[k])
             hashes[k] = h
             if have.get(k) == h:
                 del out[k]
     out["_h"] = hashes
     return web.json_response(out)
+
+
+async def _push_state(ws, remote):
+    """Live updates: send only the parts that changed, as soon as they change (checked 4x a second).
+    The phone stops asking every second while these arrive, so there's less Wi-Fi chatter and no waiting."""
+    sent, last_send = {}, 0.0
+    while not ws.closed:
+        try:
+            out = build_state(remote)
+            changed = {}
+            for k, v in out.items():
+                if k == "server_time":
+                    continue
+                h = _part_hash(v)
+                if sent.get(k) != h:
+                    sent[k] = h
+                    changed[k] = v
+            now = time.monotonic()
+            if changed or now - last_send > 5:  # nothing new for 5 s -> a tiny "still here"
+                changed["server_time"] = out["server_time"]
+                await ws.send_str(json.dumps({"t": "s", "s": changed}, default=str))
+                last_send = now
+        except (ConnectionResetError, RuntimeError):
+            return
+        except Exception as exc:
+            log(f"[push] {type(exc).__name__}: {exc}")
+            return
+        await asyncio.sleep(0.25)
 
 
 SLOW_KEYS = ("games", "shortcuts", "notifications", "spotify", "weather", "steer_keys", "pad", "status", "github",
@@ -2750,12 +2985,23 @@ PHONE_FILE = HERE / "phone.json"   # remembers the phone's Wi-Fi address for wir
 ADB_TCP_PORT = 5555
 
 
+_PHONE_IP = {"mtime": None, "ip": None}
+
+
 def _load_phone_ip():
+    """Re-read phone.json only when it changes (this is checked on every Wi-Fi request)."""
     try:
-        ip = json.loads(PHONE_FILE.read_text(encoding="utf-8")).get("ip")
-        return ip if ip and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", ip) else None
-    except Exception:
+        mtime = PHONE_FILE.stat().st_mtime
+    except OSError:
         return None
+    if mtime != _PHONE_IP["mtime"]:
+        try:
+            ip = json.loads(PHONE_FILE.read_text(encoding="utf-8")).get("ip")
+            ip = ip if ip and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", ip) else None
+        except Exception:
+            ip = None
+        _PHONE_IP.update({"mtime": mtime, "ip": ip})
+    return _PHONE_IP["ip"]
 
 
 def _save_phone_ip(ip):
@@ -3103,7 +3349,20 @@ async def api_game(request):
         return web.json_response({"ok": False, "error": f"Couldn't start {game['name']}"}, status=500)
 
 
+_LAPTOP_IP = {"for": None, "ip": None, "at": 0.0}
+
+
 def laptop_ip_for(phone_ip):
+    """Cached for 30 s - looking up the laptop's own addresses can be slow on Windows."""
+    c = _LAPTOP_IP
+    if c["for"] == phone_ip and time.monotonic() - c["at"] < 30:
+        return c["ip"]
+    ip = _laptop_ip_for(phone_ip)
+    c.update({"for": phone_ip, "ip": ip, "at": time.monotonic()})
+    return ip
+
+
+def _laptop_ip_for(phone_ip):
     """The laptop's address on the same network as the phone (falls back to the default route)."""
     if phone_ip:
         prefix = phone_ip.rsplit(".", 1)[0] + "."
@@ -3143,11 +3402,12 @@ async def status_loop():
 
 
 async def start_background(app):
+    asyncio.get_running_loop().set_exception_handler(_loop_exception)
     HTTP["session"] = ClientSession(timeout=ClientTimeout(total=10))
     start_display_watch()
     if steer_keys()["mode"] == "pad":
         pad_get()  # controller mode was on last time: plug the virtual controller back in
-    app["tasks"] = [asyncio.create_task(c()) for c in (system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
+    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
 
 
 async def stop_background(app):
@@ -3188,6 +3448,7 @@ def port_in_use(port):
 
 
 def main():
+    install_crash_logging()
     if port_in_use(PORT):
         log(f"already running (port {PORT} is in use) - not starting a second copy")
         say(f"The DeskBoard is already running. Use 'Stop Dashboard.bat' first if you want to restart it.")
@@ -3215,6 +3476,7 @@ def main():
     app.router.add_post("/api/steer-keys", api_steer_keys)
     app.router.add_post("/api/speedtest", api_speedtest)
     app.router.add_post("/api/mic", api_mic)
+    app.router.add_route("*", "/api/mixer", api_mixer)
     app.router.add_post("/api/power/{name}", api_power)
     app.router.add_get("/api/settings", api_settings_get)
     app.router.add_post("/api/settings", api_settings_save)
@@ -3277,6 +3539,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        import traceback
-        log("CRASH: " + "".join(traceback.format_exception(exc)))
+        log("CRASH: " + "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
         raise

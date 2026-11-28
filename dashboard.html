@@ -537,6 +537,29 @@
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%) translateY(20px); opacity: 0; z-index: 70;
     background: #222838; border: 1px solid var(--line); padding: 9px 16px; border-radius: 999px; font-size: 13px; transition: all .3s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translateX(-50%); }
+  .lblRow { display: flex; align-items: center; justify-content: space-between; }
+  .lblBtn { border: none; background: rgba(255,255,255,.07); color: var(--text); font-size: 11px; letter-spacing: .04em; text-transform: none;
+            padding: 4px 10px; border-radius: 999px; font-weight: 600; }
+  #mixSheet { position: fixed; inset: 0; z-index: 46; background: rgba(7,8,12,.85); display: none; align-items: center; justify-content: center; padding: 16px; }
+  #mixSheet.show { display: flex; animation: fade .2s ease; }
+  #mixList { overflow-y: auto; max-height: 230px; }
+  .mxRow { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); background: var(--card2); border-radius: 12px; margin-top: 6px; }
+  .mxRow .mn { width: 30%; min-width: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mxRow .mn i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #3dd68c; margin-right: 6px; vertical-align: 1px; }
+  .mxRow .mn i.idle { background: rgba(255,255,255,.2); }
+  .mxRow input[type=range] { flex: 1; height: 30px; margin-top: 0; }
+  .mxRow b { width: 40px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .mxRow.muted input, .mxRow.muted b { opacity: .35; }
+  .mxMute { width: 34px; height: 34px; border-radius: 10px; border: none; background: rgba(255,255,255,.07); color: var(--text); font-size: 15px; flex: none; }
+  .mxRow.muted .mxMute { background: rgba(255,107,107,.22); }
+  #autoBar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%) translateY(140%); z-index: 47; display: flex; align-items: center; gap: 8px;
+             background: rgba(18,20,30,.96); border: 1px solid var(--line); border-radius: 999px; padding: 6px 6px 6px 16px; font-size: 13px;
+             box-shadow: 0 8px 30px rgba(0,0,0,.5); transition: transform .3s ease; white-space: nowrap; }
+  #autoBar.show { transform: translateX(-50%) translateY(0); }
+  #autoBar button { border: none; border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.08); color: var(--text); }
+  #autoBar #autoGo { background: var(--accent); color: #0b0d14; }
+  #dimmer { position: fixed; inset: 0; z-index: 58; background: #000; opacity: 0; pointer-events: none; transition: opacity .8s ease; }
+  #dimmer.on { opacity: .82; pointer-events: auto; }
   #offline { position: fixed; inset: 0; z-index: 60; background: rgba(7,8,12,.95); display: none;
     align-items: center; justify-content: center; text-align: center; color: var(--dim); padding: 24px; font-size: 15px; }
   #offline b { display: block; color: var(--text); font-size: 20px; margin-bottom: 6px; }
@@ -663,7 +686,7 @@
     <!-- ======== CONTROLS ======== -->
     <section class="page ctl">
       <div class="card" id="volCard">
-        <div class="label">Sound &amp; screen</div>
+        <div class="label lblRow">Sound &amp; screen<button type="button" class="lblBtn" id="mixBtn">Apps &rsaquo;</button></div>
         <div class="sl"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
           <input type="range" id="volSlider" min="0" max="100" step="1" value="50" aria-label="Volume"><b id="volNum">--</b></div>
         <div class="sl" id="briRow"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v3h-2zm0 19h2v3h-2zM1 11h3v2H1zm19 0h3v2h-3zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zm12.1 12.1 1.4-1.4 2.1 2.1-1.4 1.4zM4.2 18.4l2.1-2.1 1.4 1.4-2.1 2.1zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1z"/></svg>
@@ -868,7 +891,7 @@
       <div class="stRail"><h3>&#9881;&#65039; Settings</h3>
         <button type="button" data-s="pages" class="on">Pages</button><button type="button" data-s="tools">Tools</button><button type="button" data-s="cards">Cards</button>
         <button type="button" data-s="games">Games</button><button type="button" data-s="weather">Weather</button><button type="button" data-s="look">Look</button>
-        <button type="button" data-s="allow">Laptop access</button><button type="button" data-s="reset">Reset</button></div>
+        <button type="button" data-s="screen">Screen</button><button type="button" data-s="alerts">Alerts</button><button type="button" data-s="allow">Laptop access</button><button type="button" data-s="reset">Reset</button></div>
       <div class="stMain"><div class="stTop"><b id="stTitle"></b><button type="button" class="sheetX" id="stClose" aria-label="Close">&times;</button></div>
         <div class="stBody" id="stBody"></div>
         <div class="sSave"><span id="stState">Saved on the laptop</span><button type="button" class="btn ghRef" id="stSave">Save</button></div></div>
@@ -889,6 +912,14 @@
       <div id="alText" class="rmText"></div>
     </div>
   </div>
+  <div id="mixSheet">
+    <div class="sheet" style="width:min(680px,100%)">
+      <div class="sheetHead"><h3>Volume per app</h3><button type="button" class="sheetX" id="mixClose" aria-label="Close">&times;</button></div>
+      <div id="mixList"></div>
+      <div class="sNote" id="mixNote">Apps show up here while they have sound open. Changes are the same as Windows' volume mixer.</div>
+    </div>
+  </div>
+  <div id="autoBar" aria-live="polite"><span id="autoT"></span><button type="button" id="autoStay">Stay</button><button type="button" id="autoGo">Go now</button></div>
   <div id="wifiSheet">
     <div class="sheet" style="width:min(640px,100%)">
       <div class="sheetHead"><h3>Phone Wi-Fi check</h3><button type="button" class="sheetX" id="wfClose" aria-label="Close">&times;</button></div>
@@ -944,6 +975,7 @@
   </div>
 
   <div id="toast"></div>
+  <div id="dimmer" aria-hidden="true"></div>
   <div id="offline"><div><b id="offTitle">Can't reach your laptop</b><span id="offMsg">Check that the dashboard is running on the laptop and the USB cable is plugged in.</span></div></div>
 
 <script>
@@ -975,6 +1007,14 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove("show"); }, 2200);
   }
   function imgUrl(u) { return api(u) + (u.indexOf("?") < 0 ? "?" : "&") + "key=" + encodeURIComponent(key); }
+  // a logo that fails (laptop restarting, cable <-> Wi-Fi switch) tries again 3 times before showing the emoji
+  function imgRetry(img, u, giveUp) {
+    var tries = 0;
+    img.onerror = function () {
+      if (++tries > 3) { img.onerror = null; giveUp(); return; }
+      setTimeout(function () { if (img.isConnected) img.src = imgUrl(u) + "&r=" + tries; }, 2500 * tries);
+    };
+  }
   function flash(el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 
   // ---------- formatting
@@ -1055,7 +1095,7 @@
   pages.addEventListener("scroll", function () {
     var i = currentPage();
     for (var k = 0; k < dots.length; k++) dots[k].classList.toggle("on", k === i);
-    clearTimeout(scrollT); scrollT = setTimeout(function () { sset("dd_page", currentPageId() || "home"); }, 300);
+    clearTimeout(scrollT); scrollT = setTimeout(function () { sset("dd_page", currentPageId() || "home"); sendView(false); }, 300);
   });
   var savedPage = sget("dd_page") || "home";
   if (/^\d$/.test(savedPage)) savedPage = ["home", "ctl", "tp", "tools"][+savedPage] || "home";  // older versions saved a number
@@ -1145,13 +1185,26 @@
   }
   function wsConnect() {
     var wsBase = BASE ? BASE.replace(/^http/, "ws") : (location.protocol === "https:" ? "wss://" : "ws://") + location.host;
-    try { ws = new WebSocket(wsBase + "/api/ws?key=" + encodeURIComponent(key)); }
+    try { ws = new WebSocket(wsBase + "/api/ws?push=1&key=" + encodeURIComponent(key)); }
     catch (e) { setTimeout(wsConnect, 2000); return; }
-    ws.onopen = function () { wsReady = true; wsStatus(true); };
-    ws.onclose = function () { wsReady = false; wsStatus(false); setTimeout(wsConnect, 1500); };
+    ws.onopen = function () { wsReady = true; wsStatus(true); live = {}; sendView(); };
+    ws.onclose = function () { wsReady = false; wsStatus(false); lastPush = 0; setTimeout(wsConnect, 1500); };
+    ws.onmessage = function (e) {
+      var m; try { m = JSON.parse(e.data); } catch (x) { return; }
+      if (m && m.t === "s" && m.s) onPush(m.s);
+    };
     ws.onerror = function () { try { ws.close(); } catch (e) {} };
   }
   function wsSend(m) { if (wsReady) ws.send(JSON.stringify(m)); }
+  // the laptop only samples things (like the process list) while they're on screen
+  var curTool = "", viewSig = "";
+  function sendView(force) {
+    var v = { t: "v", p: currentPageId() || "", tool: curTool };
+    var sig = v.p + "|" + v.tool;
+    if (force !== false || sig !== viewSig) { viewSig = sig; wsSend(v); }
+  }
+  setInterval(function () { if (!document.hidden) sendView(true); }, 10000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) sendView(true); });
   wsConnect();
   // Keep the phone's Wi-Fi awake while the touchpad is open over Wi-Fi. Android puts the Wi-Fi radio to
   // sleep between packets to save power, which adds 50-200 ms to the first touch after a pause. A tiny
@@ -1255,6 +1308,7 @@
     if (name === "procs") startProcs(); else stopProcs();
     if (name === "timer") tRender();
     document.body.classList.toggle("timerOpen", name === "timer");
+    curTool = name || ""; sendView(false);
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-tool]"), function (b) {
     b.addEventListener("click", function () { flash(b); openTool(b.getAttribute("data-tool")); });
@@ -1627,7 +1681,7 @@
       var b = document.createElement("button"); b.type = "button"; b.className = "game";
       var gi;
       if (g.img && g.banner) { b.classList.add("banner"); b.style.backgroundImage = "url('" + imgUrl(g.img) + "')"; }
-      if (g.img && !g.banner) { gi = document.createElement("img"); gi.className = "gi"; gi.alt = ""; gi.src = imgUrl(g.img); }
+      if (g.img && !g.banner) { gi = document.createElement("img"); gi.className = "gi"; gi.alt = ""; gi.src = imgUrl(g.img); imgRetry(gi, g.img, function () { gi.remove(); }); }
       else { gi = document.createElement("span"); gi.className = "gi"; gi.textContent = g.name.replace(/[^A-Za-z0-9]/g, "").charAt(0).toUpperCase() || "?";
         gi.style.background = appColor(g.name); }
       var gs = document.createElement("span"); gs.className = "gs"; gs.textContent = g.src || "";
@@ -1656,7 +1710,7 @@
       var b = document.createElement("button"); b.type = "button"; b.className = "app";
       var ic;
       if (a.img) { ic = document.createElement("img"); ic.className = "ic"; ic.alt = ""; ic.src = imgUrl(a.img);
-        ic.onerror = function () { var f = document.createElement("span"); f.className = "ic"; f.textContent = a.icon || a.name.charAt(0); ic.replaceWith(f); }; }
+        imgRetry(ic, a.img, function () { var f = document.createElement("span"); f.className = "ic"; f.textContent = a.icon || a.name.charAt(0); ic.replaceWith(f); }); }
       else { ic = document.createElement("span"); ic.className = "ic"; ic.textContent = a.icon || a.name.charAt(0); }
       var nm = document.createElement("span"); nm.className = "nm"; nm.textContent = a.name;
       b.appendChild(ic); b.appendChild(nm);
@@ -2090,7 +2144,7 @@
 
   // ---------- Settings (saved on the laptop in settings.json; a copy is cached on the phone so the layout shows instantly)
   var SET_DEFAULT = { pages: ["home", "ctl", "tp", "tools"], hidden_pages: [], tools: ["steer", "procs", "net", "play", "gh", "peek", "timer"],
-    hidden_tools: [], hidden_cards: [], hidden_games: [], weather: null, units: "c", look: "glass", reduce_motion: false, clock2: "",
+    hidden_tools: [], hidden_cards: [], hidden_games: [], weather: null, units: "c", look: "glass", reduce_motion: false, clock2: "", idle_home: 0, dim_after: 0, auto_game: true, batt_high: 0, batt_low: 0,
     allow: { peek: false, power: false, remote: false } };
   function setCopy(o) { return JSON.parse(JSON.stringify(o)); }
   var SET = (function () { try { var c = JSON.parse(sget("dd_set")); if (c && c.pages && c.allow) return c; } catch (e) {} return setCopy(SET_DEFAULT); })();
@@ -2133,6 +2187,8 @@
   var ST_TITLES = { pages: ["Pages", "Show, hide and reorder the swipe pages"], tools: ["Tools", "Pick which tools show on the Tools page"],
     cards: ["Cards", "Show or hide cards on Home and Controls"], games: ["Games", "Games shown in Now playing and the Games pop-up"],
     weather: ["Weather", "City used for the weather in the top bar"], look: ["Look", "Style, second clock and motion"],
+    screen: ["Screen", "What the phone shows by itself"],
+    alerts: ["Alerts", "Reminders shown on the phone"],
     allow: ["Laptop access", "Powerful features - the laptop enforces these"], reset: ["Reset", "Go back to how it came"] };
   var ST_NAMES = { home: ["🏠", "Home"], ctl: ["🎛️", "Controls"], tp: ["🖱️", "Touchpad"], tools: ["🧰", "Tools"],
     steer: ["🏎️", "Steering wheel"], procs: ["📊", "Processes"], net: ["🌐", "Internet"], play: ["🎮", "Now playing"],
@@ -2181,6 +2237,17 @@
         '<div class="sRow"><span class="si">🌐</span><span class="sn">Second clock<small>Another time zone next to the date</small></span><select id="stClock2" class="sSel"><option value="">Off</option>' +
           CLOCK2.map(function (z) { return '<option value="' + z[0] + '"' + (D.clock2 === z[0] ? ' selected' : '') + '>' + z[2] + ' (' + z[1] + ')</option>'; }).join("") + '</select></div>' +
         '<div class="sRow' + (D.reduce_motion ? '' : ' off') + '"><span class="si">🌀</span><span class="sn">Reduce motion<small>No animations or rolling numbers</small></span><button type="button" class="sw' + (D.reduce_motion ? ' on' : '') + '" id="stRm" aria-label="Reduce motion"></button></div>';
+    } else if (stCur === "screen") {
+      var opt = function (id, list, cur, unit) { return '<select id="' + id + '" class="sSel">' + list.map(function (m) { return '<option value="' + m + '"' + (cur === m ? ' selected' : '') + '>' + (m ? m + ' ' + unit : 'Never') + '</option>'; }).join("") + '</select>'; };
+      h = '<div class="sRow"><span class="si">\uD83C\uDFE0</span><span class="sn">Go back to the first page<small>Closes any open tool too (not while steering or peeking)</small></span>' + opt("stIdle", [0, 1, 2, 5, 10], D.idle_home || 0, "min") + '</div>' +
+        '<div class="sRow"><span class="si">\uD83C\uDF19</span><span class="sn">Dim the screen<small>Touch anywhere to wake - that touch doesn\'t press anything</small></span>' + opt("stDim", [0, 1, 2, 5, 10, 30], D.dim_after || 0, "min") + '</div>' +
+        '<div class="sRow' + (D.auto_game !== false ? '' : ' off') + '"><span class="si">\uD83C\uDFAE</span><span class="sn">Show Game mode when a game starts<small>5 s countdown with Stay - goes back to where you were when you quit</small></span><button type="button" class="sw' + (D.auto_game !== false ? ' on' : '') + '" id="stAutoGame" aria-label="Show Game mode when a game starts"></button></div>' +
+        '<div class="sNote">Times are counted from your last touch. On an LCD screen (most budget phones) dimming mostly cuts glare - it saves only a little battery.</div>';
+    } else if (stCur === "alerts") {
+      var optp = function (id, list, cur) { return '<select id="' + id + '" class="sSel">' + list.map(function (m) { return '<option value="' + m + '"' + (cur === m ? ' selected' : '') + '>' + (m ? m + '%' : 'Off') + '</option>'; }).join("") + '</select>'; };
+      h = '<div class="sRow"><span class="si">\uD83D\uDD0C</span><span class="sn">Unplug reminder<small>Laptop charged to this - keeping it at 100% all day wears the battery</small></span>' + optp("stBattHi", [0, 80, 85, 90, 95], D.batt_high || 0) + '</div>' +
+        '<div class="sRow"><span class="si">\uD83E\uDEAB</span><span class="sn">Low battery warning<small>Laptop on battery and down to this</small></span>' + optp("stBattLo", [0, 10, 15, 20, 25, 30], D.batt_low || 0) + '</div>' +
+        '<div class="sNote">Shown once each time, in the pill at the top (and it wakes a dimmed screen).</div>';
     } else if (stCur === "allow") {
       ST_ALLOW.forEach(function (a, i) { h += stRow(a[1], a[2], a[3], D.allow[a[0]], i, false); });
       h += '<div class="sNote sWarn">' + (islandLast && islandLast.remote ? "You're on Remote mode: you can switch these off here, but switching them on only works at home (USB or Wi-Fi)." : "These can only be switched on from the phone at home (USB or Wi-Fi) - never over Remote mode. Switching off works from anywhere.") + '</div>';
@@ -2212,7 +2279,13 @@
       .then(function () { if ($("stFind")) $("stFind").textContent = "Search"; });
   }
   $("stBody").addEventListener("keydown", function (e) { if (e.target.id === "stCity" && e.key === "Enter") stFind(); });
-  $("stBody").addEventListener("change", function (e) { if (e.target.id === "stClock2") { D.clock2 = e.target.value; stMark(); } });
+  $("stBody").addEventListener("change", function (e) {
+    if (e.target.id === "stClock2") { D.clock2 = e.target.value; stMark(); }
+    if (e.target.id === "stIdle") { D.idle_home = parseInt(e.target.value, 10) || 0; stMark(); }
+    if (e.target.id === "stDim") { D.dim_after = parseInt(e.target.value, 10) || 0; stMark(); }
+    if (e.target.id === "stBattHi") { D.batt_high = parseInt(e.target.value, 10) || 0; stMark(); }
+    if (e.target.id === "stBattLo") { D.batt_low = parseInt(e.target.value, 10) || 0; stMark(); }
+  });
   $("stBody").addEventListener("click", function (e) {
     var x = e.target.closest("button"); if (!x) return;
     if (x.id === "stFind") { stFind(); return; }
@@ -2221,6 +2294,7 @@
     if (x.dataset.u) { D.units = x.dataset.u; stMark(); stRender(); return; }
     if (x.dataset.look) { D.look = x.dataset.look; stMark(); stRender(); return; }
     if (x.id === "stRm") { D.reduce_motion = !D.reduce_motion; stMark(); stRender(); return; }
+    if (x.id === "stAutoGame") { D.auto_game = D.auto_game === false; stMark(); stRender(); return; }
     if (x.id === "stResetL") { ["pages", "hidden_pages", "tools", "hidden_tools", "hidden_cards", "hidden_games"].forEach(function (k) { D[k] = setCopy(SET_DEFAULT[k]); }); stMark(); toast("Layout reset - tap Save to keep it"); return; }
     if (x.id === "stResetA") { D = setCopy(SET_DEFAULT); stMark(); toast("Everything reset - tap Save to keep it"); return; }
     var list = stCur === "pages" ? D.pages : stCur === "tools" ? D.tools : null;
@@ -2295,6 +2369,8 @@
     if (s.settings) applySettings(s.settings);
     renderWeather(s.weather);
     renderNet(s.net); renderPlay(s.playing, s.games || [], s.server_time);
+    autoGame(s.playing && s.playing.cur);
+    checkBattery(s.system || {});
     renderGameMode(s); renderGitHub(s.github); renderIsland(s);
     document.body.classList.toggle("micMuted", !!(s.mic && s.mic.muted));
     document.body.classList.toggle("locked", sys.locked === true);
@@ -2402,9 +2478,28 @@
     c.firstChild.style.background = ms < 60 ? "" : ms < 150 ? "var(--warn)" : "var(--hot)";
   }
   function offline(title, msg) { $("offTitle").textContent = title; $("offMsg").textContent = msg; $("offline").style.display = "flex"; }
-  var stCache = {}, stHash = {};
+  var stCache = {}, stHash = {}, live = {}, lastPush = 0, lastPoll = 0;
+  function handleState(s, t0) {
+    // reload by itself when dashboard.html is updated on the laptop
+    if (s.ui_version) { if (uiVersion == null) uiVersion = s.ui_version; else if (s.ui_version !== uiVersion) { location.reload(); return; } }
+    fails = 0; $("offline").style.display = "none"; render(s);
+    if (s.lan_base) sset("dd_lan", s.lan_base);
+    // cable plugged in -> use it; otherwise use the direct Wi-Fi link (faster than ADB over Wi-Fi)
+    var want = s.link && s.link.usb ? "" : (s.lan_base && Date.now() > lanCooldown ? s.lan_base : "");
+    if (want !== BASE) setBase(want);
+    if (t0 != null) { rtts.push(performance.now() - t0); if (rtts.length > 5) rtts.shift(); showLatency(); }
+  }
+  function onPush(d) {   // live update: only the parts that changed
+    lastPush = Date.now();
+    for (var k in d) live[k] = d[k];
+    if (!live.system && !live.ui_version) return;   // wait for the first full copy
+    var s = {}; for (var j in live) s[j] = live[j];
+    handleState(s, null);
+  }
   function poll() {
-    if (busy) return; busy = true;
+    // live updates arriving -> only check in every 15 s (keeps the latency figure fresh)
+    if (wsReady && Date.now() - lastPush < 2500 && Date.now() - lastPoll < 15000) return;
+    if (busy) return; busy = true; lastPoll = Date.now();
     var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, 3000);
     var t0 = performance.now();
     var usedBase = BASE;
@@ -2414,15 +2509,8 @@
       .then(function (s) {
         // merge: parts left out are unchanged since last time, so reuse the cached copy
         var hs = s._h || {};
-        Object.keys(hs).forEach(function (k) { if (k in s) { stCache[k] = s[k]; stHash[k] = hs[k]; } else if (k in stCache) s[k] = stCache[k]; });
-        // reload by itself when dashboard.html is updated on the laptop
-        if (s.ui_version) { if (uiVersion == null) uiVersion = s.ui_version; else if (s.ui_version !== uiVersion) { location.reload(); return; } }
-        fails = 0; $("offline").style.display = "none"; render(s);
-        if (s.lan_base) sset("dd_lan", s.lan_base);
-        // cable plugged in -> use it; otherwise use the direct Wi-Fi link (faster than ADB over Wi-Fi)
-        var want = s.link && s.link.usb ? "" : (s.lan_base && Date.now() > lanCooldown ? s.lan_base : "");
-        if (want !== BASE) setBase(want);
-        rtts.push(performance.now() - t0); if (rtts.length > 5) rtts.shift(); showLatency();
+        Object.keys(hs).forEach(function (k) { if (k in s) { stCache[k] = s[k]; stHash[k] = hs[k]; } else if (k in stCache) s[k] = (k in live ? live[k] : stCache[k]); });
+        handleState(s, t0);
       })
       .catch(function (e) {
         if (e && e.message === "auth") return;
@@ -2432,6 +2520,127 @@
       .then(function () { clearTimeout(timer); busy = false; });
   }
   poll(); setInterval(poll, 1000);
+
+  // ---------- idle: back to the first page, dim the screen (Settings > Screen)
+  var lastTouch = Date.now(), dimmer = $("dimmer");
+  function touched(e) { if (e.target === dimmer) return; lastTouch = Date.now(); }
+  ["pointerdown", "keydown", "wheel"].forEach(function (ev) { document.addEventListener(ev, touched, { capture: true, passive: true }); });
+  function undim(e) {   // the waking touch is swallowed so it doesn't press whatever is underneath
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    lastTouch = Date.now();
+    setTimeout(function () { dimmer.classList.remove("on"); }, 350);
+  }
+  dimmer.addEventListener("pointerdown", undim);
+  dimmer.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); });
+  setInterval(function () {
+    var mins = (Date.now() - lastTouch) / 60000;
+    var busyTool = curTool === "steer" || curTool === "peek";   // steering is tilting, not touching
+    if (SET.idle_home && mins >= SET.idle_home && !busyTool && $("setSheet").className.indexOf("show") < 0) {
+      if (curTool) openTool(null);
+      var first = pageId(visPages()[0]);
+      if (first && currentPageId() !== first) goPage(first);
+    }
+    if (SET.dim_after && mins >= SET.dim_after && !busyTool) dimmer.classList.add("on");
+    else if (!SET.dim_after) dimmer.classList.remove("on");
+  }, 5000);
+
+  // ---------- volume per app (Controls > Sound > Apps)
+  var mixTimer = null, mixHold = {}, mixSend = {};
+  function mixRow(a) {
+    var r = document.createElement("div"); r.className = "mxRow" + (a.muted ? " muted" : ""); r.dataset.id = a.id;
+    r.innerHTML = '<span class="mn"><i></i><span></span></span><input type="range" min="0" max="100" step="1"><b></b><button type="button" class="mxMute" aria-label="Mute"></button>';
+    r.querySelector(".mn span").textContent = a.name;
+    var sl = r.querySelector("input");
+    sl.addEventListener("input", function () {
+      var v = +sl.value; r.querySelector("b").textContent = v + "%"; sl.style.setProperty("--p", v + "%"); mixHold[a.id] = Date.now() + 1500;
+      clearTimeout(mixSend[a.id]); mixSend[a.id] = setTimeout(function () { post("/api/mixer", { id: a.id, vol: v }); }, 80);
+    });
+    r.querySelector(".mxMute").addEventListener("click", function () {
+      flash(this); var m = !r.classList.contains("muted"); r.classList.toggle("muted", m); mixHold[a.id] = Date.now() + 1500;
+      post("/api/mixer", { id: a.id, muted: m }).then(function (j) { if (j && j.ok === false) toast(j.error || "Couldn't change that app"); });
+    });
+    return r;
+  }
+  function mixUpdate(apps) {
+    var box = $("mixList"), seen = {};
+    apps.forEach(function (a) {
+      seen[a.id] = 1;
+      var r = box.querySelector('[data-id="' + a.id.replace(/"/g, "") + '"]') || box.appendChild(mixRow(a));
+      r.querySelector(".mn i").className = a.active ? "" : "idle";
+      if (Date.now() > (mixHold[a.id] || 0)) {
+        var inp = r.querySelector("input"); inp.value = a.vol; inp.style.setProperty("--p", a.vol + "%");
+        r.querySelector("b").textContent = a.vol + "%"; r.classList.toggle("muted", a.muted);
+      }
+      r.querySelector(".mxMute").textContent = r.classList.contains("muted") ? "\uD83D\uDD07" : "\uD83D\uDD0A";
+    });
+    Array.prototype.slice.call(box.children).forEach(function (r) { if (!seen[r.dataset.id]) r.remove(); });
+    $("mixNote").textContent = apps.length ? "Apps show up here while they have sound open. Same as Windows' volume mixer." : "No app has sound open right now.";
+  }
+  function mixPoll() {
+    fetch(api("/api/mixer"), { headers: { "X-Key": key }, cache: "no-store" }).then(function (r) { return r.json(); })
+      .then(function (j) { if (j.ok) mixUpdate(j.apps); else $("mixNote").textContent = j.error || "Couldn't read the apps"; })
+      .catch(function () { $("mixNote").textContent = "Restart the dashboard on the laptop to use this."; });
+  }
+  $("mixBtn").addEventListener("click", function (e) {
+    e.stopPropagation(); flash(this); $("mixList").textContent = ""; $("mixSheet").classList.add("show");
+    mixPoll(); clearInterval(mixTimer); mixTimer = setInterval(mixPoll, 1500);
+  });
+  function mixClose() { $("mixSheet").classList.remove("show"); clearInterval(mixTimer); }
+  $("mixClose").addEventListener("click", mixClose);
+  $("mixSheet").addEventListener("click", function (e) { if (e.target === this) mixClose(); });
+
+  // ---------- show Game mode when a game starts (gentle: countdown, Stay, never mid-touch, goes back after)
+  var agPrev, agTimer = null, agLeft = 0, agReturn = null;   // agPrev undefined = first update (a game already running doesn't count)
+  function agHide() { clearInterval(agTimer); agTimer = null; $("autoBar").classList.remove("show"); }
+  function agGo() {
+    agHide();
+    var here = currentPageId();
+    if (here === "home") return;
+    agReturn = { page: here, tool: curTool };
+    goPage("home");
+  }
+  function autoGame(cur) {
+    var name = cur ? cur.name : null;
+    if (agPrev === undefined) { agPrev = name; return; }
+    if (name && name !== agPrev && SET.auto_game !== false && pageIndex("home") >= 0 && currentPageId() !== "home"
+        && $("setSheet").className.indexOf("show") < 0) {
+      agLeft = 5; $("autoT").textContent = name + " started \u00B7 Game mode in " + agLeft;
+      $("autoBar").classList.add("show"); clearInterval(agTimer);
+      agTimer = setInterval(function () {
+        if (Date.now() - lastTouch < 2500) return;            // you're using the screen - wait
+        if (--agLeft <= 0) { agGo(); return; }
+        $("autoT").textContent = name + " started \u00B7 Game mode in " + agLeft;
+      }, 1000);
+    }
+    if (!name && agPrev) {                                    // game closed
+      agHide();
+      if (agReturn && currentPageId() === "home") { goPage(agReturn.page); if (agReturn.tool) openTool(agReturn.tool); }
+      agReturn = null;
+    }
+    agPrev = name;
+  }
+  $("autoStay").addEventListener("click", function (e) { e.stopPropagation(); agHide(); agReturn = null; });
+  $("autoGo").addEventListener("click", function (e) { e.stopPropagation(); agGo(); });
+
+  // ---------- laptop battery reminders (Settings > Alerts)
+  var battHiDone = false, battLoDone = false;
+  function battAlert(title) {
+    msgShow = { app: "Battery", title: title }; msgUntil = Date.now() + 20000;
+    toast(title); dimmer.classList.remove("on");
+    try { if (navigator.vibrate) navigator.vibrate(200); } catch (e) {}
+  }
+  function checkBattery(sys) {
+    var b = sys.battery; if (b == null) return;
+    if (sys.charging) {
+      battLoDone = false;
+      if (SET.batt_high && b >= SET.batt_high && !battHiDone) { battHiDone = true; battAlert(b + "% - unplug the charger"); }
+      if (SET.batt_high && b < SET.batt_high - 5) battHiDone = false;
+    } else {
+      battHiDone = false;
+      if (SET.batt_low && b <= SET.batt_low && !battLoDone) { battLoDone = true; battAlert("Only " + b + "% left - plug in the charger"); }
+      if (SET.batt_low && b > SET.batt_low + 5) battLoDone = false;
+    }
+  }
 
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(function () {});
   function keepAwake() { if ("wakeLock" in navigator && document.visibilityState === "visible") navigator.wakeLock.request("screen").catch(function () {}); }
