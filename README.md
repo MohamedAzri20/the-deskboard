@@ -14,7 +14,7 @@ live stats, music, notifications, laptop controls, a touchpad and a tilt steerin
 | Page | What's on it |
 | --- | --- |
 | **Home** | Clock, date, weather, optional second clock, CPU / GPU / RAM / battery / network chips, music with album art, Windows notifications (clear one or all). While a game runs, the notifications card turns into **Game mode** (session time, CPU / GPU load and temps, RAM, ping), and the phone offers to switch to it (5 s countdown with Stay, back to where you were when you quit). |
-| **Today** | Calendar with leave days and reminders (they pop up on the phone at their time), to-do list, next episodes of the shows you follow (Trakt), a daily currency rate, and up/down status for your websites. |
+| **Today** | Calendar with leave days and reminders (they pop up on the phone at their time), to-do list, next episodes of the shows you follow (Trakt), a daily currency rate, up/down status for your websites, and optional Sri Lanka / US public holidays (pink / blue). |
 | **Controls** | Volume, brightness, volume per app (like Windows' mixer), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
 | **Touchpad** | Touchpad and keyboard for the laptop. |
 | **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch, Settings. |
@@ -91,6 +91,11 @@ keeps working when you unplug it. Tip: reserve the phone's address in your route
 - **Releases** (next episodes): uses [Trakt](https://trakt.tv). Open `http://127.0.0.1:8765/trakt` on the
   laptop and follow the steps (your Trakt profile has to be public; it never logs in as you). Apps like Hobi
   can sync your shows to Trakt.
+- **Public holidays**: switch Sri Lanka and/or US on in Settings › Today. Dates come from the
+  [holidays](https://pypi.org/project/holidays/) package (no account); new years appear once the
+  government announces them - update with `python -m pip install -U holidays`.
+- **Backups**: calendar, to-dos and settings are copied once a day (last 14 days) to
+  OneDrive\DeskBoard backups, or `_backups\data` if OneDrive isn't set up.
 - **Currency and sites**: pick them in Settings › Today. Rates come once a day from
   [ExchangeRate-API](https://www.exchangerate-api.com)'s free endpoint.
 - **Remote mode** (use it away from home): install [Tailscale](https://tailscale.com) on the laptop and on

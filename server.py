@@ -1509,7 +1509,7 @@ SETTINGS_DEFAULT = {"pages": list(PAGE_IDS), "hidden_pages": [], "tools": list(T
                     "hidden_cards": [], "hidden_games": [], "weather": None, "units": "c", "look": "glass",
                     "reduce_motion": False, "clock2": "", "idle_home": 0, "dim_after": 0,
                     "auto_game": True, "batt_high": 0, "batt_low": 0, "accent": "blue", "fx_from": "", "fx_to": "",
-                    "sites": [], "tp_lock": 60, "tp_pinch": True, "allow": {k: False for k in ALLOW_IDS}}
+                    "sites": [], "tp_lock": 60, "tp_pinch": True, "hol_lk": False, "hol_us": False, "allow": {k: False for k in ALLOW_IDS}}
 BATT_HIGH_CHOICES = (0, 80, 85, 90, 95)  # "unplug the charger" reminder at this % (0 = off)
 BATT_LOW_CHOICES = (0, 10, 15, 20, 25, 30)  # "plug in" warning at this % (0 = off)
 TP_LOCK_CHOICES = (0, 30, 60, 120, 300)  # seconds without touching before the touchpad locks (0 = never)
@@ -1583,6 +1583,7 @@ def clean_settings(raw):
             "sites": _clean_sites(raw.get("sites")),
             "tp_lock": raw["tp_lock"] if type(raw.get("tp_lock")) is int and raw["tp_lock"] in TP_LOCK_CHOICES else d["tp_lock"],
             "tp_pinch": raw.get("tp_pinch") is not False,
+            "hol_lk": raw.get("hol_lk") is True, "hol_us": raw.get("hol_us") is True,  # public holidays on the calendar
             "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
 
 
@@ -1633,7 +1634,8 @@ async def api_settings_save(request):
         return web.json_response({"ok": False, "error": "Couldn't save on the laptop"}, status=500)
     changes = [k for k in new if new[k] != SETTINGS[k]]
     weather_changed = new["weather"] != SETTINGS["weather"]
-    if new["sites"] != SETTINGS["sites"]:
+    if new["sites"] != SETTINGS["sites"] or (new["hol_lk"], new["hol_us"]) != (SETTINGS["hol_lk"], SETTINGS["hol_us"]):
+        HOLIDAYS["key"] = None
         TODAY_WAKE.set()
     if (new["fx_from"], new["fx_to"]) != (SETTINGS["fx_from"], SETTINGS["fx_to"]):
         state["fx"] = None
@@ -1878,11 +1880,85 @@ async def _site_check(http, site):
         return {**site, "up": False, "code": None, "ms": None, "why": exc.__class__.__name__}
 
 
+# ---- public holidays (Sri Lanka, US) from the "holidays" package - works offline, no account or key.
+# Sri Lanka's dates are set by the government each year; the package adds a new year once it's announced
+# (update it with: python -m pip install -U holidays).
+HOLIDAYS = {"key": None}
+
+
+def refresh_holidays():
+    want = [cc for cc, on in (("LK", SETTINGS["hol_lk"]), ("US", SETTINGS["hol_us"])) if on]
+    key = (tuple(want), time.strftime("%Y-%m-%d"))
+    if HOLIDAYS["key"] == key:
+        return
+    HOLIDAYS["key"] = key
+    if not want:
+        state["holidays"] = {"ok": True, "items": [], "missing": []}
+        return
+    try:
+        import holidays as hol_pkg
+    except ImportError:
+        state["holidays"] = {"ok": False, "error": "Restart the dashboard with Start Dashboard.bat once to install holidays"}
+        return
+    year = int(time.strftime("%Y"))
+    items, missing = [], []
+    for cc in want:
+        for y in (year, year + 1):
+            try:
+                cal = hol_pkg.country_holidays(cc, years=y, language="en_US")
+                dates = sorted(cal.items())
+            except Exception:
+                dates = []
+            if not dates:
+                missing.append(f"{cc} {y}")
+            for d, name in dates:
+                items.append({"date": d.isoformat(), "cc": cc, "name": str(name)})
+    items.sort(key=lambda i: (i["date"], i["cc"]))
+    state["holidays"] = {"ok": True, "items": items, "missing": missing}
+
+
+# ---- daily backup of your calendar, to-dos and settings (they're never uploaded to GitHub, so this is the copy)
+def backup_dir():
+    od = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
+    if od and os.path.isdir(od):
+        return Path(od) / "DeskBoard backups"
+    return HERE / "_backups" / "data"
+
+
+def backup_data():
+    folder = backup_dir()
+    stamp = time.strftime("%Y-%m-%d")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        done = 0
+        for f in (CAL_FILE, TODO_FILE, SETTINGS_FILE):
+            if f.exists():
+                shutil.copy2(f, folder / f"{f.stem}-{stamp}{f.suffix}")
+                done += 1
+        keep = {}
+        for f in sorted(folder.glob("*.json")):  # keep the newest 14 days of each file
+            m = re.fullmatch(r"(.+)-(\d{4}-\d{2}-\d{2})\.json", f.name)
+            if m:
+                keep.setdefault(m.group(1), []).append(f)
+        for files in keep.values():
+            for f in files[:-14]:
+                f.unlink(missing_ok=True)
+        if done:
+            log(f"[backup] calendar, to-dos and settings copied to {folder}")
+    except Exception as exc:
+        log(f"[backup] couldn't back up ({exc.__class__.__name__}: {exc})")
+
+
 async def today_loop():
-    """Sites every 2 minutes, currency every 6 hours. Changing either in Settings checks straight away."""
+    """Sites every 2 minutes, currency every 6 hours, holidays + backup once a day. Settings changes act at once."""
     async with ClientSession(timeout=ClientTimeout(total=12)) as http:
         last_fx = 0.0
+        last_backup = ""
         while True:
+            refresh_holidays()
+            if last_backup != time.strftime("%Y-%m-%d"):
+                last_backup = time.strftime("%Y-%m-%d")
+                await asyncio.get_running_loop().run_in_executor(None, backup_data)
             sites = SETTINGS["sites"]
             if sites:
                 res = await asyncio.gather(*[_site_check(http, s) for s in sites])
@@ -3356,7 +3432,7 @@ async def _push_state(ws, remote):
 
 
 SLOW_KEYS = ("games", "shortcuts", "notifications", "spotify", "weather", "steer_keys", "pad", "status", "github",
-             "settings", "calendar", "todo", "fx", "sites", "releases")
+             "settings", "calendar", "todo", "fx", "sites", "releases", "holidays")
 
 
 async def api_art(_request):

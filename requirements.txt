@@ -11,3 +11,4 @@ winrt-Windows.Storage.Streams
 pycaw
 icoextract
 pillow
+holidays

@@ -617,6 +617,11 @@
   #calGrid button.out { color: var(--faint); }
   #calGrid button.isToday { background: var(--accent); color: #0b0d14; font-weight: 700; }
   #calGrid button.leave:not(.isToday) { background: rgba(245,163,92,.22); }
+  #calGrid button .hb { position: absolute; left: 22%; right: 22%; top: 2px; height: 3px; border-radius: 2px; }
+  #calGrid button .hb.LK { background: #e0607e; } #calGrid button .hb.US { background: #5b8ff0; }
+  #calGrid button.hLK { color: #f08aa0; } #calGrid button.hUS { color: #8fb2f5; }
+  #calGrid button .hb.LK.US { background: linear-gradient(90deg, #e0607e 50%, #5b8ff0 50%); }
+  .dyRow.hol i { border-radius: 2px; } .dyRow.hol.LK i { background: #e0607e; } .dyRow.hol.US i { background: #5b8ff0; }
   #calGrid button .cd { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); display: flex; gap: 2px; }
   #calGrid button .cd i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
   #calGrid button.isToday .cd i { background: #0b0d14; }
@@ -2336,7 +2341,7 @@
   // ---------- Settings (saved on the laptop in settings.json; a copy is cached on the phone so the layout shows instantly)
   var SET_DEFAULT = { pages: ["home", "today", "ctl", "tp", "tools"], hidden_pages: [], tools: ["steer", "procs", "net", "play", "gh", "peek", "timer"],
     hidden_tools: [], hidden_cards: [], hidden_games: [], weather: null, units: "c", look: "glass", reduce_motion: false, clock2: "", idle_home: 0, dim_after: 0, auto_game: true, batt_high: 0, batt_low: 0,
-    accent: "blue", fx_from: "", fx_to: "", sites: [], tp_lock: 60, tp_pinch: true,
+    accent: "blue", fx_from: "", fx_to: "", sites: [], tp_lock: 60, tp_pinch: true, hol_lk: false, hol_us: false,
     allow: { peek: false, power: false, remote: false } };
   function setCopy(o) { return JSON.parse(JSON.stringify(o)); }
   var SET = (function () { try { var c = JSON.parse(sget("dd_set")); if (c && c.pages && c.allow) return c; } catch (e) {} return setCopy(SET_DEFAULT); })();
@@ -2380,7 +2385,7 @@
   var ST_TITLES = { pages: ["Pages", "Show, hide and reorder the swipe pages"], tools: ["Tools", "Pick which tools show on the Tools page"],
     cards: ["Cards", "Show or hide cards on Home and Controls"], games: ["Games", "Games shown in Now playing and the Games pop-up"],
     weather: ["Weather", "City used for the weather in the top bar"], look: ["Look", "Style, second clock and motion"],
-    today: ["Today", "Currency, sites to check, and releases"],
+    today: ["Today", "Currency, holidays, sites to check, and releases"],
     screen: ["Screen", "What the phone shows by itself"],
     alerts: ["Alerts", "Reminders shown on the phone"],
     allow: ["Laptop access", "Powerful features - the laptop enforces these"], reset: ["Reset", "Go back to how it came"] };
@@ -2447,6 +2452,9 @@
     } else if (stCur === "today") {
       var fxOpts = function (id, cur) { return '<select id="' + id + '" class="sSel">' + FX_LIST.map(function (c) { return '<option value="' + c + '"' + (cur === c ? ' selected' : '') + '>' + (c || 'Off') + '</option>'; }).join("") + '</select>'; };
       h = '<div class="sRow"><span class="si">\uD83D\uDCB1</span><span class="sn">Currency<small>Daily rate - from, to</small></span>' + fxOpts("stFxFrom", D.fx_from) + fxOpts("stFxTo", D.fx_to) + '</div>';
+      [["hol_lk", "🇱🇰", "Sri Lanka public holidays", "Pink on the calendar" + holMissing("LK")], ["hol_us", "🇺🇸", "US public holidays", "Blue on the calendar" + holMissing("US")]].forEach(function (o) {
+        h += '<div class="sRow' + (D[o[0]] ? '' : ' off') + '"><span class="si">' + o[1] + '</span><span class="sn">' + o[2] + '<small>' + o[3] + '</small></span><button type="button" class="sw' + (D[o[0]] ? ' on' : '') + '" data-hol="' + o[0] + '" aria-label="' + o[2] + '"></button></div>';
+      });
       h += '<div class="sNote" style="margin-top:12px">Sites to check every 2 minutes (up to 8)</div>';
       (D.sites || []).forEach(function (st, i) { h += '<div class="sRow"><span class="si">\uD83C\uDF10</span><span class="sn">' + esc(st.name) + '<small>' + esc(st.url) + '</small></span><button type="button" class="sMv" data-sdel="' + i + '" aria-label="Remove">&times;</button></div>'; });
       h += '<div class="stSite"><input class="n" id="stSiteN" placeholder="Name" maxlength="40"><input class="u" id="stSiteU" placeholder="https://..." maxlength="200"><button type="button" class="btn ghRef" id="stSiteAdd">Add</button></div>' +
@@ -2539,6 +2547,7 @@
       return;
     }
     if (x.id === "stRelRef") { post("/api/releases/refresh", {}); toast("Checking Trakt\u2026"); return; }
+    if (x.dataset.hol) { D[x.dataset.hol] = !D[x.dataset.hol]; stMark(); stRender(); return; }
     if (x.id === "stTpPinch") { D.tp_pinch = D.tp_pinch === false; stMark(); stRender(); return; }
     if (x.id === "stAutoGame") { D.auto_game = D.auto_game === false; stMark(); stRender(); return; }
     if (x.id === "stResetL") { ["pages", "hidden_pages", "tools", "hidden_tools", "hidden_cards", "hidden_games"].forEach(function (k) { D[k] = setCopy(SET_DEFAULT[k]); }); stMark(); toast("Layout reset - tap Save to keep it"); return; }
@@ -2591,7 +2600,8 @@
 
   // ======================================================================== TODAY PAGE
   var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  var calItems = [], calView = null, todayData = {};
+  var calItems = [], calView = null, todayData = {}, holItems = [];
+  var HOL_FLAG = { LK: "🇱🇰", US: "🇺🇸" }, HOL_NAME = { LK: "Sri Lanka", US: "US" };
   function ymd(d) { return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
   function parseYmd(s) { var p = s.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
   function fmtDay(s) { return parseYmd(s).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); }
@@ -2599,8 +2609,9 @@
   function renderCalendar() {
     var now = new Date(); if (!calView) calView = new Date(now.getFullYear(), now.getMonth(), 1);
     $("calMonth").textContent = MONTHS[calView.getMonth()].slice(0, 3) + " " + calView.getFullYear();
-    var byDay = {};
+    var byDay = {}, holDay = {};
     calItems.forEach(function (i) { (byDay[i.date] = byDay[i.date] || []).push(i); });
+    holItems.forEach(function (h) { var c = holDay[h.date] = holDay[h.date] || []; if (c.indexOf(h.cc) < 0) c.push(h.cc); });
     var first = new Date(calView), start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7));   // weeks start Monday
     var g = $("calGrid"), today = ymd(now), html = "";
     for (var k = 0; k < 42; k++) {
@@ -2610,7 +2621,9 @@
       if (key === today) cls.push("isToday");
       if (list.some(function (i) { return i.kind === "leave"; })) cls.push("leave");
       var dots = list.filter(function (i) { return i.kind === "reminder"; }).slice(0, 3).map(function () { return "<i></i>"; }).join("");
-      html += '<button type="button" data-d="' + key + '" class="' + cls.join(" ") + '">' + d.getDate() + (dots ? '<span class="cd">' + dots + '</span>' : '') + '</button>';
+      var hb = holDay[key] ? '<span class="hb ' + holDay[key].join(" ") + '"></span>' : '';
+      if (holDay[key]) cls.push("h" + holDay[key][0]);
+      html += '<button type="button" data-d="' + key + '" class="' + cls.join(" ") + '">' + hb + d.getDate() + (dots ? '<span class="cd">' + dots + '</span>' : '') + '</button>';
     }
     if (g._h !== html) { g._h = html; g.innerHTML = html; }
     // next up: the next reminder and the next leave
@@ -2621,6 +2634,8 @@
     var parts = [];
     if (next) parts.push("Next: <b>" + esc(next.text) + "</b> " + (next.date === nowKey ? "today" : fmtDay(next.date)) + (next.time ? " " + next.time : ""));
     if (leave) parts.push("Leave <b>" + fmtDay(leave.date) + "</b>");
+    var hol = holItems.filter(function (h) { return h.date >= nowKey; })[0];
+    if (hol) parts.push(HOL_FLAG[hol.cc] + " <b>" + esc(hol.name) + "</b> " + (hol.date === nowKey ? "today" : fmtDay(hol.date)));
     parts.push(taken + " leave" + (taken === 1 ? "" : "s") + " this year");
     $("calNextUp").innerHTML = parts.join(" &middot; ");
   }
@@ -2637,7 +2652,13 @@
   function renderDay() {
     var box = $("dayList"); box.textContent = "";
     var list = calItems.filter(function (i) { return i.date === dayKey; });
-    if (!list.length) { box.innerHTML = '<div class="tdEmpty">Nothing on this day yet.</div>'; }
+    var hols = holItems.filter(function (h) { return h.date === dayKey; });
+    hols.forEach(function (h) {
+      var r = document.createElement("div"); r.className = "dyRow hol " + h.cc;
+      r.innerHTML = '<i></i><span></span>'; r.querySelector("span").innerHTML = esc(h.name) + "<small>" + HOL_FLAG[h.cc] + " " + HOL_NAME[h.cc] + " public holiday</small>";
+      box.appendChild(r);
+    });
+    if (!list.length && !hols.length) { box.innerHTML = '<div class="tdEmpty">Nothing on this day yet.</div>'; }
     list.forEach(function (i) {
       var r = document.createElement("div"); r.className = "dyRow " + i.kind;
       r.innerHTML = '<i></i><span></span><button type="button" aria-label="Delete">&times;</button>';
@@ -2765,7 +2786,17 @@
     if (box._h !== html) { box._h = html; box.innerHTML = html; }
   }
 
+  function holMissing(cc) {
+    var m = (lastHolidays && lastHolidays.missing || []).filter(function (x) { return x.indexOf(cc) === 0; });
+    return m.length ? " - " + m.map(function (x) { return x.slice(3); }).join(", ") + " not announced yet" : "";
+  }
+  var lastHolidays = null;
   function renderToday(s) {
+    if (s.holidays) lastHolidays = s.holidays;
+    if (s.holidays) {
+      var hs = JSON.stringify(s.holidays);
+      if (hs !== todayData.holSig) { todayData.holSig = hs; holItems = s.holidays.ok ? s.holidays.items : []; $("calGrid")._h = null; if (s.holidays.error) toast(s.holidays.error); }
+    }
     if (s.calendar) { var sig = JSON.stringify(s.calendar); if (sig !== todayData.calSig) { todayData.calSig = sig; calItems = s.calendar; if ($("daySheet").classList.contains("show")) renderDay(); } }
     renderCalendar();
     if (s.todo) renderTodo(s.todo);
