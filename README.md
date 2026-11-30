@@ -14,6 +14,7 @@ live stats, music, notifications, laptop controls, a touchpad and a tilt steerin
 | Page | What's on it |
 | --- | --- |
 | **Home** | Clock, date, weather, optional second clock, CPU / GPU / RAM / battery / network chips, music with album art, Windows notifications (clear one or all). While a game runs, the notifications card turns into **Game mode** (session time, CPU / GPU load and temps, RAM, ping), and the phone offers to switch to it (5 s countdown with Stay, back to where you were when you quit). |
+| **Today** | Calendar with leave days and reminders (they pop up on the phone at their time), to-do list, next episodes of the shows you follow (Trakt), a daily currency rate, and up/down status for your websites. |
 | **Controls** | Volume, brightness, volume per app (like Windows' mixer), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
 | **Touchpad** | Touchpad and keyboard for the laptop. |
 | **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch, Settings. |
@@ -28,6 +29,10 @@ a while without a touch; laptop battery reminders (unplug at 80–95%, plug in a
 `settings.json`.
 
 ![Settings](docs/settings.jpg)
+
+### History graphs
+Tap the stats in the top bar, then a box, to see CPU, GPU, RAM, temperatures, ping or network speed for the
+last 10 minutes, 30 minutes or 2 hours. Touch the chart for exact values.
 
 ### Steering wheel
 Tilt the phone like a wheel (uses the accelerometer, so no gyroscope needed). WASD + Space by default,
@@ -83,6 +88,11 @@ keeps working when you unplug it. Tip: reserve the phone's address in your route
 - **Spotify extras** (like, shuffle, repeat; needs Premium): open `http://127.0.0.1:8765/spotify` on the laptop.
 - **GitHub card**: open `http://127.0.0.1:8765/github` on the laptop and paste a fine-grained token with
   read-only *Metadata* access.
+- **Releases** (next episodes): uses [Trakt](https://trakt.tv). Open `http://127.0.0.1:8765/trakt` on the
+  laptop and follow the steps (your Trakt profile has to be public; it never logs in as you). Apps like Hobi
+  can sync your shows to Trakt.
+- **Currency and sites**: pick them in Settings › Today. Rates come once a day from
+  [ExchangeRate-API](https://www.exchangerate-api.com)'s free endpoint.
 - **Remote mode** (use it away from home): install [Tailscale](https://tailscale.com) on the laptop and on
   the phone you carry, sign in with the same account, restart the dashboard, then switch on
   *Settings → Laptop access → Remote mode*. Controls → Remote shows the link.
@@ -109,7 +119,7 @@ Please read this. The dashboard can control your laptop, so treat it like a remo
   (USB or Wi-Fi), never over Remote mode. Peek always shows a notice on the laptop screen.
 - **Browser attacks.** Requests from other websites are blocked (Origin check), and so is DNS rebinding
   (Host check).
-- **Private files** (`key.txt`, `settings.json`, tokens, logs) are listed in `.gitignore`. Keep them out
+- **Private files** (`key.txt`, `settings.json`, `calendar.json`, `todo.json`, tokens, logs) are listed in `.gitignore`. Keep them out
   of any fork.
 - **Unlock alerts** go through the public ntfy.sh server. The topic name is long and random, but anyone
   who knows it can read those "unlocked" messages.

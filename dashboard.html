@@ -595,12 +595,110 @@
   .lay-hide { display: none !important; }
   body.rm *, body.rm *::before, body.rm *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 
+
+  /* ================= TODAY ================= */
+  .today { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 10px; }
+  .today .card { padding: 12px 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .todayCol { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .todayCol #relCard { flex: 1.3; }
+  .todayRow { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; }
+  .calNav { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .calNav button { border: none; background: rgba(255,255,255,.07); color: var(--text); width: 28px; height: 28px; border-radius: 9px; font-size: 18px; line-height: 1; }
+  .calNav b { min-width: 92px; text-align: center; font-weight: 650; }
+  .calWk, #calGrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+  .calWk { margin-top: 6px; } .calWk i { font-style: normal; text-align: center; font-size: 10px; color: var(--faint); font-weight: 700; }
+  #calGrid { flex: 1; grid-auto-rows: 1fr; margin-top: 2px; min-height: 0; }
+  #calGrid button { position: relative; border: none; background: none; color: var(--text); font-size: 12.5px; border-radius: 8px; min-height: 0; padding: 0; }
+  #calGrid button.out { color: var(--faint); }
+  #calGrid button.isToday { background: var(--accent); color: #0b0d14; font-weight: 700; }
+  #calGrid button.leave:not(.isToday) { background: rgba(245,163,92,.22); }
+  #calGrid button .cd { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); display: flex; gap: 2px; }
+  #calGrid button .cd i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+  #calGrid button.isToday .cd i { background: #0b0d14; }
+  #calNextUp { font-size: 11.5px; color: var(--dim); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #calNextUp b { color: var(--text); font-weight: 600; }
+  #todoList { flex: 1; overflow-y: auto; margin-top: 6px; min-height: 0; }
+  .tdRow { display: flex; align-items: center; gap: 8px; padding: 6px 2px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .tdRow button.tk { flex: none; width: 22px; height: 22px; border-radius: 7px; border: 2px solid var(--faint); background: none; color: #0b0d14; font-size: 13px; line-height: 1; padding: 0; }
+  .tdRow.done button.tk { background: var(--accent); border-color: var(--accent); }
+  .tdRow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tdRow.done span { color: var(--faint); text-decoration: line-through; }
+  .tdRow button.tx { flex: none; border: none; background: none; color: var(--faint); font-size: 16px; width: 26px; height: 26px; }
+  #todoAdd { display: flex; gap: 6px; margin-top: 8px; }
+  #todoAdd input { flex: 1; min-width: 0; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); padding: 0 10px; font-size: 13px; }
+  #todoAdd button { width: 34px; height: 34px; border-radius: 10px; border: none; background: var(--accent); color: #0b0d14; font-size: 20px; font-weight: 700; }
+  #todoCard .nhR button, #calCard .nhR button { border: none; background: none; color: var(--dim); font-size: 11px; margin-right: 6px; }
+  #relSub { font-size: 11px; color: var(--faint); }
+  #relList { flex: 1; overflow-y: auto; margin-top: 4px; min-height: 0; }
+  .rlRow { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .rlRow .rn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .rlRow .rn small { color: var(--dim); font-weight: 400; margin-left: 4px; }
+  .rlRow .rt { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .rlRow .rt.soon { color: var(--accent); font-weight: 650; }
+  .rlRow .rt.out { color: var(--ok); font-weight: 650; }
+  .tdEmpty { color: var(--faint); font-size: 12px; margin-top: 8px; line-height: 1.4; }
+  #fxRate { font-size: 20px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  #fxChg { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #fxChg.up { color: var(--ok); } #fxChg.down { color: var(--hot); }
+  #fxSpark { width: 100%; flex: 1; min-height: 10px; margin-top: 4px; }
+  #fxSpark polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  #fxCredit { font-size: 8.5px; color: var(--faint); white-space: nowrap; overflow: hidden; }
+  #siteList { flex: 1; overflow-y: auto; margin-top: 6px; min-height: 0; }
+  .stRowS { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 3px 0; }
+  .stRowS i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .stRowS.down i { background: var(--hot); } .stRowS.wait i { background: var(--faint); }
+  .stRowS span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stRowS b { flex: none; font-weight: 500; color: var(--dim); font-size: 11px; }
+  .stRowS.down b { color: var(--hot); font-weight: 650; }
+  /* day sheet (tap a day) */
+  #daySheet { position: fixed; inset: 0; z-index: 46; background: rgba(7,8,12,.85); display: none; align-items: center; justify-content: center; padding: 16px; }
+  #daySheet.show { display: flex; animation: fade .2s ease; }
+  #dayList { overflow-y: auto; max-height: 120px; }
+  .dyRow { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); background: var(--card2); border-radius: 12px; margin-top: 6px; font-size: 13.5px; }
+  .dyRow i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  .dyRow.leave i { background: #f5a35c; }
+  .dyRow span { flex: 1; min-width: 0; } .dyRow small { color: var(--dim); margin-left: 6px; }
+  .dyRow button { border: none; background: rgba(255,255,255,.07); color: var(--text); width: 30px; height: 30px; border-radius: 9px; }
+  #dayAdd { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  #dayAdd input { height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); padding: 0 10px; font-size: 14px; }
+  #dayText { flex: 1; min-width: 0; } #dayTime { width: 136px; color-scheme: dark; }
+  #dayAdd .btn { height: 38px; padding: 0 16px; }
+  /* history sheet */
+  #histSheet { position: fixed; inset: 0; z-index: 47; background: rgba(7,8,12,.88); display: none; align-items: center; justify-content: center; padding: 12px; }
+  #histSheet.show { display: flex; animation: fade .2s ease; }
+  #histSheet .sheet { width: min(900px, 100%); background: #12141e; }
+  #daySheet .sheet, #mixSheet .sheet { background: #12141e; }
+  .hsBar { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  #hsChart { position: relative; height: 200px; margin-top: 8px; }
+  #hsChart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  #hsChart .gl { stroke: rgba(255,255,255,.07); stroke-width: 1; }
+  #hsChart .ax { fill: var(--faint); font-size: 10px; }
+  #hsChart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  #hsChart .xh { stroke: rgba(255,255,255,.35); stroke-width: 1; }
+  #hsTip { position: absolute; top: 0; pointer-events: none; background: rgba(18,20,30,.96); border: 1px solid var(--line); border-radius: 10px;
+           padding: 6px 9px; font-size: 12px; white-space: nowrap; display: none; transform: translateX(-50%); }
+  #hsTip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+  #hsLegend { display: flex; gap: 14px; font-size: 12px; color: var(--dim); margin-top: 6px; min-height: 16px; }
+  #hsLegend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: 3px; }
+  #hsNow { font-size: 12px; color: var(--dim); }
+  .dt[data-h] { cursor: pointer; }
+  .dt[data-h]::after { content: "History \203A"; position: absolute; right: 10px; top: 9px; font-size: 10px; color: var(--faint); letter-spacing: .04em; }
+  /* accent colours (Settings > Look) */
+  body[data-accent="green"] { --accent: #4fd69c; } body[data-accent="purple"] { --accent: #a78bfa; }
+  body[data-accent="pink"] { --accent: #f472b6; } body[data-accent="orange"] { --accent: #f5a35c; }
+  body[data-accent="teal"] { --accent: #2dd4bf; } body[data-accent="red"] { --accent: #ff7a7a; }
+  .swRow { display: flex; gap: 8px; }
+  .swRow button { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; padding: 0; }
+  .swRow button.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.25); }
+  .stSite { display: flex; gap: 6px; margin-top: 8px; } .stSite input { height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); padding: 0 10px; font-size: 13px; min-width: 0; }
+  .stSite input.n { width: 30%; } .stSite input.u { flex: 1; }
+  .dt[data-h] { position: relative; }
   /* ================= portrait ================= */
   @media (orientation: portrait) {
     #topbar { height: auto; flex-wrap: wrap; }
     #stats { flex: 1 1 100%; justify-content: flex-start; flex-wrap: wrap; overflow: visible; }
     .page { overflow-y: auto; }
-    .home, .ctl { grid-template-columns: 1fr; grid-auto-rows: min-content; }
+    .home, .ctl, .today { grid-template-columns: 1fr; grid-auto-rows: min-content; }
     #music { flex-direction: column; align-items: stretch; }
     .art { width: 100%; height: auto; aspect-ratio: 1; max-height: 260px; }
     #notifs { min-height: 220px; } #apps { grid-auto-rows: 74px; }
@@ -680,6 +778,40 @@
       <div class="card" id="notifs">
         <div class="nhead"><div class="label">Notifications</div><span class="nhR"><button type="button" id="nClearAll">Clear all</button><span id="nCount">0</span></span></div>
         <div id="nList"></div>
+      </div>
+    </section>
+
+    <!-- ======== TODAY ======== -->
+    <section class="page today">
+      <div class="card" id="calCard">
+        <div class="nhead"><div class="label">Calendar</div><span class="calNav"><button type="button" id="calPrev" aria-label="Previous month">&lsaquo;</button><b id="calMonth"></b><button type="button" id="calNext" aria-label="Next month">&rsaquo;</button></span></div>
+        <div class="calWk"><i>M</i><i>T</i><i>W</i><i>T</i><i>F</i><i>S</i><i>S</i></div>
+        <div id="calGrid"></div>
+        <div id="calNextUp"></div>
+      </div>
+      <div class="card" id="todoCard">
+        <div class="nhead"><div class="label">To-do</div><span class="nhR"><button type="button" id="todoClear">Clear done</button><span id="todoCount">0</span></span></div>
+        <div id="todoList"></div>
+        <form id="todoAdd" autocomplete="off"><input id="todoIn" maxlength="120" placeholder="Add a task"><button type="submit" aria-label="Add">+</button></form>
+      </div>
+      <div class="todayCol">
+        <div class="card" id="relCard">
+          <div class="nhead"><div class="label">Releases</div><span id="relSub"></span></div>
+          <div id="relList"></div>
+        </div>
+        <div class="todayRow">
+          <div class="card" id="fxCard">
+            <div class="label" id="fxPair">Currency</div>
+            <div id="fxRate">--</div>
+            <div id="fxChg"></div>
+            <svg id="fxSpark" viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points=""/></svg>
+            <div id="fxCredit">Rates by ExchangeRate-API</div>
+          </div>
+          <div class="card" id="siteCard">
+            <div class="label">Sites</div>
+            <div id="siteList"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -871,12 +1003,12 @@
 
   <!-- tap the stats bar -->
   <div id="details">
-    <div class="dt"><canvas id="cpuGraph"></canvas><div class="label">CPU</div><div class="big"><span id="dCpu">--</span><small>%</small></div><div class="sub" id="dCpuT">--</div></div>
-    <div class="dt"><canvas id="gpuGraph"></canvas><div class="label">GPU</div><div class="big"><span id="dGpu">--</span><small>%</small></div><div class="sub" id="dGpuT">--</div></div>
-    <div class="dt"><div class="label">Memory</div><div class="big"><span id="dRam">--</span><small>%</small></div><div class="sub" id="dRamSub">--</div><div class="bar"><i id="dRamBar"></i></div></div>
+    <div class="dt" data-h="cpu"><canvas id="cpuGraph"></canvas><div class="label">CPU</div><div class="big"><span id="dCpu">--</span><small>%</small></div><div class="sub" id="dCpuT">--</div></div>
+    <div class="dt" data-h="gpu"><canvas id="gpuGraph"></canvas><div class="label">GPU</div><div class="big"><span id="dGpu">--</span><small>%</small></div><div class="sub" id="dGpuT">--</div></div>
+    <div class="dt" data-h="ram"><div class="label">Memory</div><div class="big"><span id="dRam">--</span><small>%</small></div><div class="sub" id="dRamSub">--</div><div class="bar"><i id="dRamBar"></i></div></div>
     <div class="dt"><div class="label">Battery</div><div class="big"><span id="dBat">--</span><small>%</small></div><div class="sub" id="dBatSub">--</div><div class="bar"><i id="dBatBar"></i></div></div>
-    <div class="dt"><div class="label">Network</div><div class="sub" style="margin-top:8px">Down <b id="dDown">--</b></div><div class="sub">Up <b id="dUp">--</b></div><div class="sub">Internet <b id="dPing">--</b></div></div>
-    <div class="dt"><div class="label">System</div><div class="sub" style="margin-top:8px">Disk free <b id="dDisk">--</b></div><div class="sub">Uptime <b id="dUptime">--</b></div><div class="sub" style="margin-top:auto;color:var(--faint)">Tap anywhere to close</div></div>
+    <div class="dt" data-h="net"><div class="label">Network</div><div class="sub" style="margin-top:8px">Down <b id="dDown">--</b></div><div class="sub">Up <b id="dUp">--</b></div><div class="sub">Internet <b id="dPing">--</b></div></div>
+    <div class="dt"><div class="label">System</div><div class="sub" style="margin-top:8px">Disk free <b id="dDisk">--</b></div><div class="sub">Uptime <b id="dUptime">--</b></div><div class="sub" style="margin-top:auto;color:var(--faint)">Tap a box for its history &middot; anywhere else to close</div></div>
   </div>
 
   <div id="night">
@@ -891,7 +1023,7 @@
       <div class="stRail"><h3>&#9881;&#65039; Settings</h3>
         <button type="button" data-s="pages" class="on">Pages</button><button type="button" data-s="tools">Tools</button><button type="button" data-s="cards">Cards</button>
         <button type="button" data-s="games">Games</button><button type="button" data-s="weather">Weather</button><button type="button" data-s="look">Look</button>
-        <button type="button" data-s="screen">Screen</button><button type="button" data-s="alerts">Alerts</button><button type="button" data-s="allow">Laptop access</button><button type="button" data-s="reset">Reset</button></div>
+        <button type="button" data-s="today">Today</button><button type="button" data-s="screen">Screen</button><button type="button" data-s="alerts">Alerts</button><button type="button" data-s="allow">Laptop access</button><button type="button" data-s="reset">Reset</button></div>
       <div class="stMain"><div class="stTop"><b id="stTitle"></b><button type="button" class="sheetX" id="stClose" aria-label="Close">&times;</button></div>
         <div class="stBody" id="stBody"></div>
         <div class="sSave"><span id="stState">Saved on the laptop</span><button type="button" class="btn ghRef" id="stSave">Save</button></div></div>
@@ -910,6 +1042,26 @@
       <div id="rmText" class="rmText"></div>
       <div class="rmRow" style="margin-top:12px"><b>Unlock alert</b><button type="button" class="btn ghRef" id="rmAlert">Off</button></div>
       <div id="alText" class="rmText"></div>
+    </div>
+  </div>
+  <div id="daySheet">
+    <div class="sheet" style="width:min(620px,100%)">
+      <div class="sheetHead"><h3 id="dayTitle">Day</h3><button type="button" class="sheetX" id="dayClose" aria-label="Close">&times;</button></div>
+      <div id="dayList"></div>
+      <div class="seg" id="dayKind" style="margin-top:10px;align-self:flex-start"><button type="button" data-k="reminder" class="on">Reminder</button><button type="button" data-k="leave">Leave</button></div>
+      <form id="dayAdd" autocomplete="off"><input id="dayText" maxlength="80" placeholder="What to remind you about"><input id="dayTime" type="time"><button type="submit" class="btn ghRef">Add</button></form>
+    </div>
+  </div>
+  <div id="histSheet">
+    <div class="sheet">
+      <div class="sheetHead"><h3>History</h3><button type="button" class="sheetX" id="hsClose" aria-label="Close">&times;</button></div>
+      <div class="hsBar">
+        <div class="seg" id="hsMetric"><button type="button" data-m="cpu" class="on">CPU</button><button type="button" data-m="gpu">GPU</button><button type="button" data-m="ram">RAM</button><button type="button" data-m="temp">Temps</button><button type="button" data-m="ping">Ping</button><button type="button" data-m="net">Network</button></div>
+        <div class="seg" id="hsRange"><button type="button" data-r="600">10 min</button><button type="button" data-r="1800" class="on">30 min</button><button type="button" data-r="7200">2 h</button></div>
+      </div>
+      <div id="hsChart"><svg id="hsSvg" aria-label="History chart"></svg><div id="hsTip"></div></div>
+      <div id="hsLegend"></div>
+      <div id="hsNow">Touch the chart to see exact values. Kept on the laptop for 2 hours (resets when it restarts).</div>
     </div>
   </div>
   <div id="mixSheet">
@@ -1087,7 +1239,7 @@
   function currentPage() { return Math.round(pages.scrollLeft / Math.max(1, pages.clientWidth)); }
   // pages can be hidden/reordered in Settings, so look them up by name, not by position
   function visPages() { return Array.prototype.filter.call(pages.children, function (p) { return !p.classList.contains("lay-hide"); }); }
-  function pageId(p) { return p ? ["home", "ctl", "tp", "tools"].filter(function (c) { return p.classList.contains(c); })[0] : null; }
+  function pageId(p) { return p ? ["home", "today", "ctl", "tp", "tools"].filter(function (c) { return p.classList.contains(c); })[0] : null; }
   function currentPageId() { return pageId(visPages()[currentPage()]); }
   function pageIndex(id) { var v = visPages(); for (var i = 0; i < v.length; i++) if (pageId(v[i]) === id) return i; return -1; }
   function goPage(id, smooth) { var i = Math.max(0, pageIndex(id)); pages.scrollTo({ left: i * pages.clientWidth, behavior: smooth === false ? "auto" : "smooth" }); }
@@ -1107,7 +1259,11 @@
     $("details").classList.add("show"); drawGraphs();
     clearTimeout(detailsTimer); detailsTimer = setTimeout(function () { $("details").classList.remove("show"); }, 12000);
   });
-  $("details").addEventListener("click", function () { $("details").classList.remove("show"); });
+  $("details").addEventListener("click", function (e) {
+    var dt = e.target.closest("[data-h]");
+    $("details").classList.remove("show");
+    if (dt) openHistory(dt.dataset.h);
+  });
 
   // ---------- media buttons
   var holdIconUntil = 0;
@@ -1746,7 +1902,10 @@
 
   // ---------- album art + accent colour
   var artVersion = null, artUrl = "";
-  function resetAccent() { document.documentElement.style.setProperty("--m-accent", "#7aa8ff"); }
+  function resetAccent() {   // no album art -> the glow follows your accent colour (Settings > Look)
+    if (artUrl) return;
+    document.documentElement.style.setProperty("--m-accent", getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#7aa8ff");
+  }
   function setAccentFrom(img) {
     try {
       var c = document.createElement("canvas"); c.width = c.height = 24; var x = c.getContext("2d"); x.drawImage(img, 0, 0, 24, 24);
@@ -2143,8 +2302,9 @@
   $("wx").addEventListener("click", function (e) { e.stopPropagation(); wxDetail = !wxDetail; renderWeather(); });
 
   // ---------- Settings (saved on the laptop in settings.json; a copy is cached on the phone so the layout shows instantly)
-  var SET_DEFAULT = { pages: ["home", "ctl", "tp", "tools"], hidden_pages: [], tools: ["steer", "procs", "net", "play", "gh", "peek", "timer"],
+  var SET_DEFAULT = { pages: ["home", "today", "ctl", "tp", "tools"], hidden_pages: [], tools: ["steer", "procs", "net", "play", "gh", "peek", "timer"],
     hidden_tools: [], hidden_cards: [], hidden_games: [], weather: null, units: "c", look: "glass", reduce_motion: false, clock2: "", idle_home: 0, dim_after: 0, auto_game: true, batt_high: 0, batt_low: 0,
+    accent: "blue", fx_from: "", fx_to: "", sites: [],
     allow: { peek: false, power: false, remote: false } };
   function setCopy(o) { return JSON.parse(JSON.stringify(o)); }
   var SET = (function () { try { var c = JSON.parse(sget("dd_set")); if (c && c.pages && c.allow) return c; } catch (e) {} return setCopy(SET_DEFAULT); })();
@@ -2172,7 +2332,8 @@
       b.classList.toggle("lay-hide", SET.hidden_tools.indexOf(id) >= 0 || (id === "peek" && !SET.allow.peek));
     });
     // cards on Home / Controls
-    ["music", "gameCard", "notifs", "volCard", "sysCard", "appsCard"].forEach(function (id) { $(id).classList.toggle("lay-hide", SET.hidden_cards.indexOf(id) >= 0); });
+    SET_CARDS.forEach(function (id) { $(id).classList.toggle("lay-hide", SET.hidden_cards.indexOf(id) >= 0); });
+    document.body.dataset.accent = SET.accent || "blue"; resetAccent();
     // power buttons: hidden when switched off (unless a shutdown is counting down, so it can still be cancelled)
     Array.prototype.forEach.call(document.querySelectorAll("[data-pwr]"), function (b) { b.classList.toggle("lay-hide", !SET.allow.power && !(Date.now() < offUntil)); });
     setTheme(SET.look); document.body.classList.toggle("rm", !!SET.reduce_motion); usTick(); sset("dd_rm", SET.reduce_motion ? "1" : "0");
@@ -2187,15 +2348,18 @@
   var ST_TITLES = { pages: ["Pages", "Show, hide and reorder the swipe pages"], tools: ["Tools", "Pick which tools show on the Tools page"],
     cards: ["Cards", "Show or hide cards on Home and Controls"], games: ["Games", "Games shown in Now playing and the Games pop-up"],
     weather: ["Weather", "City used for the weather in the top bar"], look: ["Look", "Style, second clock and motion"],
+    today: ["Today", "Currency, sites to check, and releases"],
     screen: ["Screen", "What the phone shows by itself"],
     alerts: ["Alerts", "Reminders shown on the phone"],
     allow: ["Laptop access", "Powerful features - the laptop enforces these"], reset: ["Reset", "Go back to how it came"] };
-  var ST_NAMES = { home: ["🏠", "Home"], ctl: ["🎛️", "Controls"], tp: ["🖱️", "Touchpad"], tools: ["🧰", "Tools"],
+  var ST_NAMES = { home: ["🏠", "Home"], today: ["📅", "Today"], ctl: ["🎛️", "Controls"], tp: ["🖱️", "Touchpad"], tools: ["🧰", "Tools"],
     steer: ["🏎️", "Steering wheel"], procs: ["📊", "Processes"], net: ["🌐", "Internet"], play: ["🎮", "Now playing"],
     gh: ["🐙", "GitHub"], peek: ["👀", "Peek"], timer: ["⏱️", "Timer"],
     music: ["🎵", "Now playing / music", "Home"], gameCard: ["🕹️", "Game mode", "Home - only shows while you play"],
     notifs: ["🔔", "Notifications", "Home"], volCard: ["🔊", "Sound & screen", "Controls"],
-    sysCard: ["💻", "Laptop buttons", "Controls"], appsCard: ["🚀", "Open on laptop", "Controls"] };
+    sysCard: ["\uD83D\uDCBB", "Laptop buttons", "Controls"], appsCard: ["\uD83D\uDE80", "Open on laptop", "Controls"],
+    calCard: ["\uD83D\uDCC5", "Calendar", "Today"], todoCard: ["\u2705", "To-do", "Today"], relCard: ["\uD83C\uDFAC", "Releases", "Today"],
+    fxCard: ["\uD83D\uDCB1", "Currency", "Today"], siteCard: ["\uD83C\uDF10", "Sites", "Today"] };
   var ST_ALLOW = [["peek", "👀", "Peek", "See the laptop screen (the laptop shows a notice)"],
     ["power", "⏻", "Sleep & Shut down", "Power buttons on Controls"],
     ["remote", "🌍", "Remote mode", "Use the dashboard from anywhere via Tailscale"]];
@@ -2234,6 +2398,8 @@
         '<div class="sNote">The city is saved only on the laptop, never in GitHub.</div>';
     } else if (stCur === "look") {
       h = '<div class="sRow"><span class="si">🎨</span><span class="sn">Style</span><div class="seg"><button type="button" data-look="glass"' + (D.look === "glass" ? ' class="on"' : '') + '>Glass</button><button type="button" data-look="classic"' + (D.look === "classic" ? ' class="on"' : '') + '>Classic</button></div></div>' +
+        '<div class="sRow"><span class="si">\uD83D\uDD8C\uFE0F</span><span class="sn">Accent colour</span><div class="swRow">' +
+          ACCENT_LIST.map(function (a) { return '<button type="button" data-acc="' + a[0] + '" aria-label="' + a[0] + '" style="background:' + a[1] + '"' + (D.accent === a[0] ? ' class="on"' : '') + '></button>'; }).join("") + '</div></div>' +
         '<div class="sRow"><span class="si">🌐</span><span class="sn">Second clock<small>Another time zone next to the date</small></span><select id="stClock2" class="sSel"><option value="">Off</option>' +
           CLOCK2.map(function (z) { return '<option value="' + z[0] + '"' + (D.clock2 === z[0] ? ' selected' : '') + '>' + z[2] + ' (' + z[1] + ')</option>'; }).join("") + '</select></div>' +
         '<div class="sRow' + (D.reduce_motion ? '' : ' off') + '"><span class="si">🌀</span><span class="sn">Reduce motion<small>No animations or rolling numbers</small></span><button type="button" class="sw' + (D.reduce_motion ? ' on' : '') + '" id="stRm" aria-label="Reduce motion"></button></div>';
@@ -2243,6 +2409,14 @@
         '<div class="sRow"><span class="si">\uD83C\uDF19</span><span class="sn">Dim the screen<small>Touch anywhere to wake - that touch doesn\'t press anything</small></span>' + opt("stDim", [0, 1, 2, 5, 10, 30], D.dim_after || 0, "min") + '</div>' +
         '<div class="sRow' + (D.auto_game !== false ? '' : ' off') + '"><span class="si">\uD83C\uDFAE</span><span class="sn">Show Game mode when a game starts<small>5 s countdown with Stay - goes back to where you were when you quit</small></span><button type="button" class="sw' + (D.auto_game !== false ? ' on' : '') + '" id="stAutoGame" aria-label="Show Game mode when a game starts"></button></div>' +
         '<div class="sNote">Times are counted from your last touch. On an LCD screen (most budget phones) dimming mostly cuts glare - it saves only a little battery.</div>';
+    } else if (stCur === "today") {
+      var fxOpts = function (id, cur) { return '<select id="' + id + '" class="sSel">' + FX_LIST.map(function (c) { return '<option value="' + c + '"' + (cur === c ? ' selected' : '') + '>' + (c || 'Off') + '</option>'; }).join("") + '</select>'; };
+      h = '<div class="sRow"><span class="si">\uD83D\uDCB1</span><span class="sn">Currency<small>Daily rate - from, to</small></span>' + fxOpts("stFxFrom", D.fx_from) + fxOpts("stFxTo", D.fx_to) + '</div>';
+      h += '<div class="sNote" style="margin-top:12px">Sites to check every 2 minutes (up to 8)</div>';
+      (D.sites || []).forEach(function (st, i) { h += '<div class="sRow"><span class="si">\uD83C\uDF10</span><span class="sn">' + esc(st.name) + '<small>' + esc(st.url) + '</small></span><button type="button" class="sMv" data-sdel="' + i + '" aria-label="Remove">&times;</button></div>'; });
+      h += '<div class="stSite"><input class="n" id="stSiteN" placeholder="Name" maxlength="40"><input class="u" id="stSiteU" placeholder="https://..." maxlength="200"><button type="button" class="btn ghRef" id="stSiteAdd">Add</button></div>' +
+        '<div class="stSite"><button type="button" class="btn ghRef" id="stSiteGh">Add from my GitHub</button></div><div id="stGhList"></div>' +
+        '<div class="sRow" style="margin-top:12px"><span class="si">\uD83C\uDFAC</span><span class="sn">Releases<small>From Hobi through Trakt - set up on the laptop at 127.0.0.1:8765/trakt</small></span><button type="button" class="btn ghRef" id="stRelRef">Refresh</button></div>';
     } else if (stCur === "alerts") {
       var optp = function (id, list, cur) { return '<select id="' + id + '" class="sSel">' + list.map(function (m) { return '<option value="' + m + '"' + (cur === m ? ' selected' : '') + '>' + (m ? m + '%' : 'Off') + '</option>'; }).join("") + '</select>'; };
       h = '<div class="sRow"><span class="si">\uD83D\uDD0C</span><span class="sn">Unplug reminder<small>Laptop charged to this - keeping it at 100% all day wears the battery</small></span>' + optp("stBattHi", [0, 80, 85, 90, 95], D.batt_high || 0) + '</div>' +
@@ -2258,7 +2432,9 @@
     $("stBody").innerHTML = h;
     if (stCur === "weather") stShowCities();
   }
-  var SET_CARDS = ["music", "gameCard", "notifs", "volCard", "sysCard", "appsCard"], stGameNames = [];
+  var ACCENT_LIST = [["blue", "#7aa8ff"], ["green", "#4fd69c"], ["purple", "#a78bfa"], ["pink", "#f472b6"], ["orange", "#f5a35c"], ["teal", "#2dd4bf"], ["red", "#ff7a7a"]];
+  var FX_LIST = ["", "USD", "EUR", "GBP", "LKR", "INR", "AED", "SAR", "QAR", "AUD", "CAD", "SGD", "JPY", "CNY", "MYR", "PKR", "BDT", "NZD", "CHF"];
+  var SET_CARDS = ["music", "gameCard", "notifs", "volCard", "sysCard", "appsCard", "calCard", "todoCard", "relCard", "fxCard", "siteCard"], stGameNames = [];
   function stToggle(list, id) { var i = list.indexOf(id); if (i >= 0) list.splice(i, 1); else list.push(id); }
   function stShowCities() {
     var box = $("stCities"); if (!box) return; box.innerHTML = "";
@@ -2285,6 +2461,8 @@
     if (e.target.id === "stDim") { D.dim_after = parseInt(e.target.value, 10) || 0; stMark(); }
     if (e.target.id === "stBattHi") { D.batt_high = parseInt(e.target.value, 10) || 0; stMark(); }
     if (e.target.id === "stBattLo") { D.batt_low = parseInt(e.target.value, 10) || 0; stMark(); }
+    if (e.target.id === "stFxFrom") { D.fx_from = e.target.value; stMark(); }
+    if (e.target.id === "stFxTo") { D.fx_to = e.target.value; stMark(); }
   });
   $("stBody").addEventListener("click", function (e) {
     var x = e.target.closest("button"); if (!x) return;
@@ -2294,6 +2472,37 @@
     if (x.dataset.u) { D.units = x.dataset.u; stMark(); stRender(); return; }
     if (x.dataset.look) { D.look = x.dataset.look; stMark(); stRender(); return; }
     if (x.id === "stRm") { D.reduce_motion = !D.reduce_motion; stMark(); stRender(); return; }
+    if (x.dataset.acc) { D.accent = x.dataset.acc; document.body.dataset.accent = D.accent; stMark(); stRender(); return; }
+    if (x.dataset.sdel != null) { D.sites.splice(+x.dataset.sdel, 1); stMark(); stRender(); return; }
+    if (x.id === "stSiteAdd") {
+      var nm = $("stSiteN").value.trim(), u = $("stSiteU").value.trim();
+      if (u && !/^https?:\/\//i.test(u)) u = "https://" + u;
+      if (!/^https?:\/\/[^\s.]+\.[^\s]+/i.test(u)) { toast("Type a web address, like https://example.com"); return; }
+      if ((D.sites || []).length >= 8) { toast("Up to 8 sites"); return; }
+      D.sites = (D.sites || []).concat([{ name: nm || u.replace(/^https?:\/\/(www\.)?/i, "").split("/")[0], url: u }]); stMark(); stRender(); return;
+    }
+    if (x.id === "stSiteGh") {
+      x.textContent = "\u2026";
+      fetch(api("/api/github/sites"), { headers: { "X-Key": key }, cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+        var box = $("stGhList"); if (!box) return; box.textContent = "";
+        if (!j.ok) { toast(j.error || "Couldn't read GitHub"); return; }
+        if (!j.sites.length) { box.innerHTML = '<div class="sNote">None of your repos has a website (GitHub Pages or a homepage link).</div>'; return; }
+        j.sites.forEach(function (st) {
+          var r = document.createElement("div"); r.className = "sRow";
+          r.innerHTML = '<span class="si">\uD83D\uDC19</span><span class="sn"></span><button type="button" class="btn ghRef">Add</button>';
+          r.querySelector(".sn").innerHTML = esc(st.name) + "<small>" + esc(st.url) + "</small>";
+          r.querySelector("button").addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            if ((D.sites || []).some(function (o) { return o.url === st.url; })) { toast("Already added"); return; }
+            if ((D.sites || []).length >= 8) { toast("Up to 8 sites"); return; }
+            D.sites = (D.sites || []).concat([st]); stMark(); stRender();
+          });
+          box.appendChild(r);
+        });
+      }).catch(function () { toast("Restart the dashboard on the laptop to use this"); }).then(function () { if ($("stSiteGh")) $("stSiteGh").textContent = "Add from my GitHub"; });
+      return;
+    }
+    if (x.id === "stRelRef") { post("/api/releases/refresh", {}); toast("Checking Trakt\u2026"); return; }
     if (x.id === "stAutoGame") { D.auto_game = D.auto_game === false; stMark(); stRender(); return; }
     if (x.id === "stResetL") { ["pages", "hidden_pages", "tools", "hidden_tools", "hidden_cards", "hidden_games"].forEach(function (k) { D[k] = setCopy(SET_DEFAULT[k]); }); stMark(); toast("Layout reset - tap Save to keep it"); return; }
     if (x.id === "stResetA") { D = setCopy(SET_DEFAULT); stMark(); toast("Everything reset - tap Save to keep it"); return; }
@@ -2337,11 +2546,281 @@
     $("cfTitle").textContent = "Save your changes?"; $("cfText").textContent = "You changed some settings but haven't saved them.";
     $("cfYes").textContent = "Save"; $("cfNo").textContent = "Discard";
     cfAction = function () { stSave(function () { $("setSheet").classList.remove("show"); }); };
-    cfDiscard = function () { stDirty = false; $("setSheet").classList.remove("show"); };
+    cfDiscard = function () { stDirty = false; $("setSheet").classList.remove("show"); document.body.dataset.accent = SET.accent || "blue"; };
     $("confirmSheet").classList.add("show");
   });
   $("setCard").addEventListener("click", function () { flash(this); openSettings(); });
   applyLayout();  // cached layout straight away; the laptop's copy follows with the first update
+
+  // ======================================================================== TODAY PAGE
+  var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  var calItems = [], calView = null, todayData = {};
+  function ymd(d) { return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
+  function parseYmd(s) { var p = s.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function fmtDay(s) { return parseYmd(s).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); }
+
+  function renderCalendar() {
+    var now = new Date(); if (!calView) calView = new Date(now.getFullYear(), now.getMonth(), 1);
+    $("calMonth").textContent = MONTHS[calView.getMonth()].slice(0, 3) + " " + calView.getFullYear();
+    var byDay = {};
+    calItems.forEach(function (i) { (byDay[i.date] = byDay[i.date] || []).push(i); });
+    var first = new Date(calView), start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7));   // weeks start Monday
+    var g = $("calGrid"), today = ymd(now), html = "";
+    for (var k = 0; k < 42; k++) {
+      var d = new Date(start); d.setDate(start.getDate() + k);
+      var key = ymd(d), list = byDay[key] || [], cls = [];
+      if (d.getMonth() !== calView.getMonth()) cls.push("out");
+      if (key === today) cls.push("isToday");
+      if (list.some(function (i) { return i.kind === "leave"; })) cls.push("leave");
+      var dots = list.filter(function (i) { return i.kind === "reminder"; }).slice(0, 3).map(function () { return "<i></i>"; }).join("");
+      html += '<button type="button" data-d="' + key + '" class="' + cls.join(" ") + '">' + d.getDate() + (dots ? '<span class="cd">' + dots + '</span>' : '') + '</button>';
+    }
+    if (g._h !== html) { g._h = html; g.innerHTML = html; }
+    // next up: the next reminder and the next leave
+    var nowKey = today, nowHm = ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2);
+    var next = calItems.filter(function (i) { return i.kind === "reminder" && (i.date > nowKey || (i.date === nowKey && (!i.time || i.time >= nowHm))); })[0];
+    var leave = calItems.filter(function (i) { return i.kind === "leave" && i.date >= nowKey; })[0];
+    var year = String(now.getFullYear()), taken = calItems.filter(function (i) { return i.kind === "leave" && i.date.slice(0, 4) === year; }).length;
+    var parts = [];
+    if (next) parts.push("Next: <b>" + esc(next.text) + "</b> " + (next.date === nowKey ? "today" : fmtDay(next.date)) + (next.time ? " " + next.time : ""));
+    if (leave) parts.push("Leave <b>" + fmtDay(leave.date) + "</b>");
+    parts.push(taken + " leave" + (taken === 1 ? "" : "s") + " this year");
+    $("calNextUp").innerHTML = parts.join(" &middot; ");
+  }
+  $("calPrev").addEventListener("click", function (e) { e.stopPropagation(); calView.setMonth(calView.getMonth() - 1); renderCalendar(); });
+  $("calNext").addEventListener("click", function (e) { e.stopPropagation(); calView.setMonth(calView.getMonth() + 1); renderCalendar(); });
+  $("calMonth").addEventListener("click", function () { calView = null; renderCalendar(); });
+
+  // day sheet: see / add leaves and reminders
+  var dayKey = null, dayKind = "reminder";
+  function openDay(key) {
+    dayKey = key; $("dayTitle").textContent = parseYmd(key).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    renderDay(); $("daySheet").classList.add("show");
+  }
+  function renderDay() {
+    var box = $("dayList"); box.textContent = "";
+    var list = calItems.filter(function (i) { return i.date === dayKey; });
+    if (!list.length) { box.innerHTML = '<div class="tdEmpty">Nothing on this day yet.</div>'; }
+    list.forEach(function (i) {
+      var r = document.createElement("div"); r.className = "dyRow " + i.kind;
+      r.innerHTML = '<i></i><span></span><button type="button" aria-label="Delete">&times;</button>';
+      r.querySelector("span").innerHTML = esc(i.kind === "leave" ? "Leave" + (i.text && i.text !== "Leave" ? " - " + i.text : "") : i.text) + (i.time ? "<small>" + i.time + "</small>" : "");
+      r.querySelector("button").addEventListener("click", function () { calOp({ op: "delete", id: i.id }); });
+      box.appendChild(r);
+    });
+    $("dayTime").style.display = dayKind === "reminder" ? "" : "none";
+    $("dayText").placeholder = dayKind === "reminder" ? "What to remind you about" : "Note (optional)";
+  }
+  function calOp(body) {
+    post("/api/calendar", body).then(function (j) {
+      if (j && j.ok) { fetchSoon(); } else toast(j && j.error ? j.error : "Restart the dashboard on the laptop to use this");
+    });
+  }
+  $("calGrid").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) { flash(b); openDay(b.dataset.d); } });
+  $("dayKind").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return; dayKind = b.dataset.k;
+    Array.prototype.forEach.call(this.children, function (o) { o.classList.toggle("on", o === b); }); renderDay();
+  });
+  $("dayAdd").addEventListener("submit", function (e) {
+    e.preventDefault();
+    calOp({ op: "add", date: dayKey, kind: dayKind, text: $("dayText").value.trim(), time: dayKind === "reminder" ? $("dayTime").value : "" });
+    $("dayText").value = ""; $("dayTime").value = "";
+  });
+  $("dayClose").addEventListener("click", function () { $("daySheet").classList.remove("show"); });
+  $("daySheet").addEventListener("click", function (e) { if (e.target === this) this.classList.remove("show"); });
+
+  // reminders pop up on the phone at their time (all-day ones at 9 am), once each
+  var fired = (function () { try { return JSON.parse(sget("dd_fired")) || {}; } catch (e) { return {}; } })();
+  function checkReminders() {
+    var now = new Date(), key = ymd(now), hm = ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2);
+    calItems.forEach(function (i) {
+      if (i.kind !== "reminder" || i.date !== key || fired[i.id]) return;
+      if ((i.time || "09:00") > hm) return;
+      fired[i.id] = key;
+      msgShow = { app: "Reminder", title: i.text }; msgUntil = Date.now() + 30000;
+      toast("⏰ " + i.text); dimmer.classList.remove("on");
+      try { if (navigator.vibrate) navigator.vibrate([200, 120, 200]); } catch (e) {}
+    });
+    for (var id in fired) if (fired[id] < key) delete fired[id];   // forget old ones
+    sset("dd_fired", JSON.stringify(fired));
+  }
+  setInterval(checkReminders, 20000);
+
+  // to-do
+  function renderTodo(list) {
+    var box = $("todoList"), sig = JSON.stringify(list);
+    if (box._s === sig) return; box._s = sig; box.textContent = "";
+    var open = list.filter(function (t) { return !t.done; }).length;
+    $("todoCount").textContent = open; $("todoClear").style.display = list.length > open ? "" : "none";
+    if (!list.length) { box.innerHTML = '<div class="tdEmpty">Nothing to do. Add a task below.</div>'; return; }
+    list.slice().sort(function (a, b) { return (a.done - b.done) || (a.at - b.at); }).forEach(function (t) {
+      var r = document.createElement("div"); r.className = "tdRow" + (t.done ? " done" : "");
+      r.innerHTML = '<button type="button" class="tk" aria-label="Done">' + (t.done ? "&#10003;" : "") + '</button><span></span><button type="button" class="tx" aria-label="Delete">&times;</button>';
+      r.querySelector("span").textContent = t.text;
+      r.querySelector(".tk").addEventListener("click", function () { r.classList.toggle("done"); todoOp({ op: "toggle", id: t.id }); });
+      r.querySelector(".tx").addEventListener("click", function () { r.remove(); todoOp({ op: "delete", id: t.id }); });
+      box.appendChild(r);
+    });
+  }
+  function todoOp(body) {
+    post("/api/todo", body).then(function (j) { if (!(j && j.ok)) toast(j && j.error ? j.error : "Restart the dashboard on the laptop to use this"); fetchSoon(); });
+  }
+  $("todoAdd").addEventListener("submit", function (e) {
+    e.preventDefault(); var v = $("todoIn").value.trim(); if (!v) return;
+    $("todoIn").value = ""; todoOp({ op: "add", text: v });
+  });
+  $("todoClear").addEventListener("click", function () { todoOp({ op: "clear_done" }); });
+
+  // releases (Trakt)
+  function relWhen(at) {
+    var s = at - Date.now() / 1000;
+    if (s <= 0) return { t: s > -2 * 86400 ? "Out now" : "Out", c: "out" };
+    var d = new Date(at * 1000);
+    if (s < 3600) return { t: "in " + Math.max(1, Math.round(s / 60)) + " min", c: "soon" };
+    if (s < 86400) return { t: "in " + Math.round(s / 3600) + " h", c: "soon" };
+    if (s < 6 * 86400) return { t: d.toLocaleDateString(undefined, { weekday: "short" }) + " " + d.toLocaleTimeString([], { hour: "numeric" }), c: "" };
+    return { t: Math.round(s / 86400) + " days", c: "" };
+  }
+  function renderReleases(r) {
+    var box = $("relList"), html = "";
+    if (!r || r.setup) { html = '<div class="tdEmpty">Shows from Hobi, through Trakt. Set up once on the laptop: <b>127.0.0.1:8765/trakt</b></div>'; $("relSub").textContent = ""; }
+    else if (!r.ok) { html = '<div class="tdEmpty">' + esc(r.error || "Loading…") + '</div>'; $("relSub").textContent = ""; }
+    else {
+      $("relSub").textContent = r.shows + " shows";
+      if (!r.items.length) html = '<div class="tdEmpty">No new episodes in the next 30 days.</div>';
+      r.items.slice(0, 8).forEach(function (i) {
+        var w = relWhen(i.at);
+        html += '<div class="rlRow"><span class="rn">' + esc(i.show) + '<small>S' + i.s + 'E' + i.e + '</small></span><span class="rt ' + w.c + '">' + w.t + '</span></div>';
+      });
+    }
+    if (box._h !== html) { box._h = html; box.innerHTML = html; }
+  }
+  setInterval(function () { if (todayData.releases) { $("relList")._h = null; renderReleases(todayData.releases); } }, 60000);
+
+  // currency
+  function renderFx(fx) {
+    var card = $("fxCard");
+    if (!fx) {
+      $("fxPair").textContent = "Currency"; $("fxRate").textContent = "--"; $("fxChg").className = "";
+      $("fxChg").textContent = SET.fx_from && SET.fx_to ? "Loading…" : "Pick currencies in Settings › Today";
+      card.querySelector("polyline").setAttribute("points", ""); return;
+    }
+    $("fxPair").textContent = "1 " + fx.from + " → " + fx.to;
+    $("fxRate").textContent = fx.rate >= 100 ? fx.rate.toFixed(2) : fx.rate >= 1 ? fx.rate.toFixed(3) : fx.rate.toPrecision(4);
+    if (fx.prev) {
+      var ch = (fx.rate - fx.prev) / fx.prev * 100;
+      $("fxChg").className = Math.abs(ch) < 0.005 ? "" : ch > 0 ? "up" : "down";
+      $("fxChg").textContent = (ch > 0 ? "▲ " : ch < 0 ? "▼ " : "") + Math.abs(ch).toFixed(2) + "% vs last day";
+    } else { $("fxChg").className = ""; $("fxChg").textContent = "Change from tomorrow"; }
+    var h = fx.hist || [], lo = Math.min.apply(null, h), hi = Math.max.apply(null, h), pts = "";
+    if (h.length > 1) h.forEach(function (v, i) { pts += (i / (h.length - 1) * 100).toFixed(1) + "," + (hi === lo ? 12 : (22 - (v - lo) / (hi - lo) * 20)).toFixed(1) + " "; });
+    card.querySelector("polyline").setAttribute("points", pts);
+  }
+
+  // sites
+  function renderSites(list) {
+    var box = $("siteList"), html = "";
+    if (!SET.sites || !SET.sites.length) html = '<div class="tdEmpty">Add sites in Settings › Today</div>';
+    else (list && list.length ? list : SET.sites).forEach(function (s) {
+      var st = s.up == null ? "wait" : s.up ? "" : "down";
+      html += '<div class="stRowS ' + st + '" title="' + esc(s.url) + (s.ms ? " - " + s.ms + " ms" : "") + '"><i></i><span>' + esc(s.name) + '</span>' + (s.up === false ? '<b>Down</b>' : '') + '</div>';
+    });
+    if (box._h !== html) { box._h = html; box.innerHTML = html; }
+  }
+
+  function renderToday(s) {
+    if (s.calendar) { var sig = JSON.stringify(s.calendar); if (sig !== todayData.calSig) { todayData.calSig = sig; calItems = s.calendar; if ($("daySheet").classList.contains("show")) renderDay(); } }
+    renderCalendar();
+    if (s.todo) renderTodo(s.todo);
+    todayData.releases = s.releases; renderReleases(s.releases);
+    renderFx(s.fx); renderSites(s.sites);
+  }
+  var soonT = null;
+  function fetchSoon() { clearTimeout(soonT); soonT = setTimeout(function () { lastPush = 0; lastPoll = 0; poll(); }, 150); }
+
+  // ======================================================================== HISTORY GRAPHS
+  var HS_COL = ["#5b8ff0", "#d47b2e"];   // validated pair for the dark surface (series 1, series 2)
+  var hsMetric = "cpu", hsRange = 1800, hsData = null, hsTimer = null;
+  var HS_DEF = {
+    cpu: { name: "CPU", unit: "%", series: [["cpu", "CPU load"]], max: 100 },
+    gpu: { name: "GPU", unit: "%", series: [["gpu", "GPU load"]], max: 100 },
+    ram: { name: "RAM", unit: "%", series: [["ram", "Memory used"]], max: 100 },
+    temp: { name: "Temps", unit: "°C", series: [["cpu_t", "CPU"], ["gpu_t", "GPU"]] },
+    ping: { name: "Ping", unit: " ms", series: [["ping", "Ping to the internet"]] },
+    net: { name: "Network", unit: "", series: [["down", "Download"], ["up", "Upload"]], bytes: true }
+  };
+  function hsFmt(v, def) { if (v == null) return "--"; return def.bytes ? fmtBits(v) : Math.round(v) + def.unit; }
+  function openHistory(m) {
+    if (m) hsMetric = m;
+    Array.prototype.forEach.call($("hsMetric").children, function (b) { b.classList.toggle("on", b.dataset.m === hsMetric); });
+    $("histSheet").classList.add("show"); hsLoad();
+    clearInterval(hsTimer); hsTimer = setInterval(hsLoad, 20000);
+  }
+  function hsLoad() {
+    fetch(api("/api/history"), { headers: { "X-Key": key }, cache: "no-store" }).then(function (r) { return r.json(); })
+      .then(function (j) { hsData = j; hsDraw(); })
+      .catch(function () { $("hsNow").textContent = "Restart the dashboard on the laptop to see history."; });
+  }
+  function hsDraw() {
+    if (!hsData) return;
+    var def = HS_DEF[hsMetric], F = hsData.fields, it = F.indexOf("t");
+    var now = Date.now() / 1000, from = now - hsRange;
+    var pts = hsData.pts.filter(function (p) { return p[it] >= from; });
+    var svg = $("hsSvg"), W = svg.clientWidth || 800, H = svg.clientHeight || 200, L = 44, R = 8, T = 8, B = 20;
+    var cols = def.series.map(function (s) { return F.indexOf(s[0]); });
+    var hi = def.max || 0;
+    if (!def.max) pts.forEach(function (p) { cols.forEach(function (c) { if (p[c] != null && p[c] > hi) hi = p[c]; }); });
+    if (!def.max) hi = hi <= 0 ? 1 : hi * 1.15;
+    var x = function (t) { return L + (t - from) / hsRange * (W - L - R); };
+    var y = function (v) { return T + (1 - v / hi) * (H - T - B); };
+    var g = "";
+    [0, 0.5, 1].forEach(function (f) {
+      var v = hi * f, yy = y(v).toFixed(1);
+      g += '<line class="gl" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
+      g += '<text class="ax" x="' + (L - 6) + '" y="' + (+yy + 3) + '" text-anchor="end">' + esc(hsFmt(v, def)) + '</text>';
+    });
+    var ticks = hsRange === 600 ? [600, 300, 0] : hsRange === 1800 ? [1800, 1200, 600, 0] : [7200, 5400, 3600, 1800, 0];
+    ticks.forEach(function (sAgo) {
+      var lab = sAgo === 0 ? "now" : sAgo >= 3600 ? (sAgo / 3600) + " h ago" : (sAgo / 60) + " min ago";
+      g += '<text class="ax" x="' + x(now - sAgo).toFixed(1) + '" y="' + (H - 4) + '" text-anchor="' + (sAgo === 0 ? "end" : sAgo === hsRange ? "start" : "middle") + '">' + lab + '</text>';
+    });
+    cols.forEach(function (c, si) {
+      var d = "", pen = false;
+      pts.forEach(function (p) {
+        if (p[c] == null) { pen = false; return; }
+        d += (pen ? "L" : "M") + x(p[it]).toFixed(1) + "," + y(Math.min(p[c], hi)).toFixed(1); pen = true;
+      });
+      if (d) g += '<path class="ln" stroke="' + HS_COL[si] + '" d="' + d + '"/>';
+    });
+    g += '<line class="xh" id="hsX" x1="0" x2="0" y1="' + T + '" y2="' + (H - B) + '" style="display:none"/>';
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.innerHTML = g;
+    var lg = def.series.length > 1 ? def.series.map(function (s, i) { return '<span><i style="background:' + HS_COL[i] + '"></i>' + s[1] + '</span>'; }).join("") : "";
+    $("hsLegend").innerHTML = lg;
+    var last = pts[pts.length - 1];
+    $("hsNow").textContent = !pts.length ? "No data yet - the laptop saves a point every 20 s." :
+      (def.series.length === 1 ? def.series[0][1] : def.name) + " now: " + cols.map(function (c) { return hsFmt(last[c], def); }).join(" / ") +
+      (hsMetric === "temp" && cols.every(function (c) { return last[c] == null; }) ? " (temps need LibreHardwareMonitor)" : "");
+    svg._pts = pts; svg._x = x; svg._cols = cols; svg._W = W;
+  }
+  function hsHover(e) {
+    var svg = $("hsSvg"), pts = svg._pts; if (!pts || !pts.length) return;
+    var r = svg.getBoundingClientRect(), px = (e.touches ? e.touches[0].clientX : e.clientX) - r.left, it = hsData.fields.indexOf("t"), def = HS_DEF[hsMetric];
+    var best = null, bd = 1e9;
+    pts.forEach(function (p) { var dx = Math.abs(svg._x(p[it]) - px); if (dx < bd) { bd = dx; best = p; } });
+    if (!best) return;
+    var xx = svg._x(best[it]), xl = $("hsX"); xl.setAttribute("x1", xx); xl.setAttribute("x2", xx); xl.style.display = "";
+    var tip = $("hsTip"), tm = new Date(best[it] * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    tip.innerHTML = "<b>" + tm + "</b><br>" + def.series.map(function (s, i) { return '<i style="background:' + HS_COL[i] + '"></i>' + s[1] + " " + esc(hsFmt(best[svg._cols[i]], def)); }).join("<br>");
+    tip.style.display = "block"; tip.style.left = Math.max(60, Math.min(svg._W - 60, xx)) + "px";
+  }
+  function hsLeave() { $("hsTip").style.display = "none"; var xl = $("hsX"); if (xl) xl.style.display = "none"; }
+  ["pointermove", "pointerdown"].forEach(function (ev) { $("hsChart").addEventListener(ev, hsHover); });
+  $("hsChart").addEventListener("pointerleave", hsLeave);
+  $("hsMetric").addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; hsMetric = b.dataset.m; Array.prototype.forEach.call(this.children, function (o) { o.classList.toggle("on", o === b); }); hsLeave(); hsDraw(); });
+  $("hsRange").addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; hsRange = +b.dataset.r; Array.prototype.forEach.call(this.children, function (o) { o.classList.toggle("on", o === b); }); hsLeave(); hsDraw(); });
+  function hsClose() { $("histSheet").classList.remove("show"); clearInterval(hsTimer); }
+  $("hsClose").addEventListener("click", hsClose);
+  $("histSheet").addEventListener("click", function (e) { if (e.target === this) hsClose(); });
 
   // ---------- render
   // numbers glide to their new value instead of jumping (only when just the number changed)
@@ -2370,6 +2849,7 @@
     renderWeather(s.weather);
     renderNet(s.net); renderPlay(s.playing, s.games || [], s.server_time);
     autoGame(s.playing && s.playing.cur);
+    renderToday(s);
     checkBattery(s.system || {});
     renderGameMode(s); renderGitHub(s.github); renderIsland(s);
     document.body.classList.toggle("micMuted", !!(s.mic && s.mic.muted));

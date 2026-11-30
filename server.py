@@ -14,7 +14,11 @@ Run:  python server.py
 """
 
 import asyncio
+import collections
+import html
+import concurrent.futures
 import functools
+import gc
 import hashlib
 import json
 import os
@@ -25,6 +29,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 import traceback
 import faulthandler
 from datetime import datetime, timezone
@@ -55,16 +60,31 @@ def log(msg):
         print(line, flush=True)
     except Exception:
         pass  # no console when started hidden with pythonw
+    with _LOG_LOCK:
+        try:
+            _rotate_log_if_big()
+            with LOG_FILE.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except Exception:
+            pass
+
+
+LOG_MAX_BYTES = 5 * 1024 * 1024        # dashboard.log is started fresh after 5 MB...
+OLD_LOG_FILE = HERE / "dashboard.old.log"  # ...and the previous one is kept here (only one)
+_LOG_LOCK = threading.Lock()
+
+
+def _rotate_log_if_big():
+    """Call with _LOG_LOCK held. Moves a full dashboard.log to dashboard.old.log (replacing the older one)."""
     try:
-        with LOG_FILE.open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except Exception:
-        pass
+        if LOG_FILE.stat().st_size > LOG_MAX_BYTES:
+            os.replace(LOG_FILE, OLD_LOG_FILE)
+    except OSError:
+        pass  # no log yet, or the old log is open in another program - try again next time
 
 
 # ---- crash + freeze logging: started hidden there is no window, so anything that goes wrong must land in the log
 BEAT = {"t": time.monotonic(), "frozen": False}
-_FAULT_FH = None
 
 
 def _log_exception(prefix, exc_type, exc, tb):
@@ -73,15 +93,17 @@ def _log_exception(prefix, exc_type, exc, tb):
 
 
 def install_crash_logging():
-    global _FAULT_FH
     sys.excepthook = lambda t, e, tb: _log_exception("[crash]", t, e, tb)
     threading.excepthook = lambda a: _log_exception(f"[crash] thread {a.thread.name if a.thread else '?'}:",
                                                     a.exc_type, a.exc_value, a.exc_traceback)
-    try:  # hard crashes inside Python itself (e.g. a bad Windows call) are written straight to the log
-        _FAULT_FH = LOG_FILE.open("a", encoding="utf-8")
-        faulthandler.enable(_FAULT_FH, all_threads=True)
-    except Exception:
-        _FAULT_FH = None
+    # Not faulthandler.enable() on Windows: there it also reports Windows errors that are caught and
+    # recovered from (sound/COM code raises thousands), which filled dashboard.log with ~100 MB a day.
+    # Real freezes are still caught by the watchdog below.
+    if os.name != "nt":
+        try:
+            faulthandler.enable(open(LOG_FILE, "a", encoding="utf-8"), all_threads=True)
+        except Exception:
+            pass
     threading.Thread(target=_watchdog, name="watchdog", daemon=True).start()
 
 
@@ -93,10 +115,10 @@ def _watchdog():
         if stuck > 15 and not BEAT["frozen"]:
             BEAT["frozen"] = True
             log(f"[watchdog] the dashboard has been frozen for {stuck:.0f} s - where each part is stuck:")
-            if _FAULT_FH:
+            with _LOG_LOCK:  # opened only for the dump, so the log can still be rotated
                 try:
-                    faulthandler.dump_traceback(_FAULT_FH, all_threads=True)
-                    _FAULT_FH.flush()
+                    with LOG_FILE.open("a", encoding="utf-8") as fh:
+                        faulthandler.dump_traceback(fh, all_threads=True)
                 except Exception:
                     pass
         elif stuck <= 15 and BEAT["frozen"]:
@@ -794,6 +816,56 @@ GAMES = []  # full entries incl. targets; the phone only gets names
 _speakers = None
 
 
+# ---- all sound (pycaw / COM) work runs on ONE dedicated thread.
+# Windows sound objects must be released on a thread that set COM up. Before this, Python's garbage
+# collector sometimes freed them on a random worker thread (e.g. game detection) -> "access violation".
+_AUDIO = {"pool": None, "thread": None, "last_full_gc": 0.0}
+
+
+def _audio_thread_start():
+    _AUDIO["thread"] = threading.get_ident()
+    try:
+        import comtypes
+        comtypes.CoInitializeEx(0)  # COINIT_MULTITHREADED, same as the rest of the app
+    except Exception:
+        pass  # already set up on this thread - fine
+
+
+def _audio_pool():
+    if _AUDIO["pool"] is None:
+        _AUDIO["pool"] = concurrent.futures.ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="audio", initializer=_audio_thread_start)
+    return _AUDIO["pool"]
+
+
+def _audio_job(fn, *args, **kwargs):
+    """Runs on the audio thread. Afterwards, free leftover sound objects HERE, not on some other thread."""
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        now = time.monotonic()
+        if now - _AUDIO["last_full_gc"] > 30:
+            _AUDIO["last_full_gc"] = now
+            gc.collect()
+        else:
+            gc.collect(1)  # young objects only - cheap
+
+
+def on_audio_thread(fn):
+    """Decorator: the function always runs on the audio thread (waits for the result, max 5 s)."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        if threading.get_ident() == _AUDIO["thread"]:
+            return fn(*args, **kwargs)
+        return _audio_pool().submit(_audio_job, fn, *args, **kwargs).result(timeout=5)
+    return wrapper
+
+
+async def audio_async(fn, *args):
+    """Run a sound function on the audio thread without blocking the web server."""
+    return await asyncio.get_running_loop().run_in_executor(_audio_pool(), _audio_job, fn, *args)
+
+
 def _endpoint():
     global _speakers
     if _speakers is None:
@@ -801,6 +873,7 @@ def _endpoint():
     return _speakers.EndpointVolume
 
 
+@on_audio_thread
 def read_volume():
     if not HAVE_VOLUME:
         return None
@@ -813,12 +886,27 @@ def read_volume():
         return None
 
 
+@on_audio_thread
 def set_volume(level=None, mute=None):
     ep = _endpoint()
     if level is not None:
         ep.SetMasterVolumeLevelScalar(max(0.0, min(1.0, level / 100)), None)
     if mute is not None:
         ep.SetMute(bool(mute), None)
+
+
+@on_audio_thread
+def toggle_mute():
+    set_volume(mute=not _endpoint().GetMute())
+
+
+@on_audio_thread
+def step_volume(delta):
+    set_volume(level=round(_endpoint().GetMasterVolumeLevelScalar() * 100) + delta)
+
+
+def _audio_poll():
+    return read_volume(), read_mic()
 
 
 # ---- per-app volume (Windows volume mixer): one row per app, all of that app's sounds together
@@ -843,6 +931,7 @@ def _mixer_sessions():
             continue
 
 
+@on_audio_thread
 def mixer_list():
     apps = {}
     for key, proc, sess in _mixer_sessions():
@@ -859,6 +948,7 @@ def mixer_list():
     return sorted(apps.values(), key=lambda a: (not a["active"], a["id"] == "_system", a["name"].lower()))
 
 
+@on_audio_thread
 def mixer_set(app_id, level=None, muted=None):
     hit = 0
     for key, _proc, sess in _mixer_sessions():
@@ -878,7 +968,7 @@ async def api_mixer(request):
         return web.json_response({"ok": False, "error": "The mixer needs pycaw on Windows"}, status=503)
     if request.method == "GET":
         try:
-            return web.json_response({"ok": True, "apps": mixer_list()})
+            return web.json_response({"ok": True, "apps": await audio_async(mixer_list)})
         except Exception as exc:
             log(f"[mixer] couldn't read apps: {exc}")
             return web.json_response({"ok": False, "error": "Couldn't read the apps"}, status=500)
@@ -890,7 +980,7 @@ async def api_mixer(request):
     except Exception:
         return web.json_response({"ok": False, "error": "send {id, vol 0-100 and/or muted}"}, status=400)
     try:
-        if not mixer_set(app_id, level, muted):
+        if not await audio_async(mixer_set, app_id, level, muted):
             return web.json_response({"ok": False, "error": "That app isn't playing sound any more"}, status=404)
         if muted is not None:
             log(f"[mixer] {app_id} {'muted' if muted else 'unmuted'}")
@@ -926,6 +1016,7 @@ def _mic_endpoints():
     return eps
 
 
+@on_audio_thread
 def read_mic():
     """muted = every mic is muted. If you muted from the phone and a new mic shows up unmuted, mute it too."""
     if not HAVE_VOLUME:
@@ -951,6 +1042,20 @@ def read_mic():
         return None
 
 
+def _set_mics(want):
+    """Audio thread. want=None toggles. Returns (muted, number of mics)."""
+    eps = _mic_endpoints()
+    if not eps:
+        return False, 0
+    now_all = all(bool(ep.GetMute()) for ep in eps)
+    mute = (not now_all) if want is None else bool(want)
+    for ep in eps:
+        ep.SetMute(mute, None)
+    MIC["want_muted"] = mute
+    state["mic"] = read_mic()
+    return mute, len(eps)
+
+
 async def api_mic(request):
     """Mute / unmute ALL microphones together (so a headset mic can't slip through)."""
     if not HAVE_VOLUME:
@@ -960,17 +1065,11 @@ async def api_mic(request):
     except Exception:
         body = {}
     try:
-        eps = _mic_endpoints()
-        if not eps:
+        mute, count = await audio_async(_set_mics, body.get("muted"))
+        if count == 0:
             return web.json_response({"ok": False, "error": "No microphone found"}, status=404)
-        now_all = all(bool(ep.GetMute()) for ep in eps)
-        mute = (not now_all) if body.get("muted") is None else bool(body["muted"])
-        for ep in eps:
-            ep.SetMute(mute, None)
-        MIC["want_muted"] = mute
-        state["mic"] = read_mic()
-        log(f"[control] {len(eps)} mic(s) {'muted' if mute else 'unmuted'}")
-        return web.json_response({"ok": True, "muted": mute, "count": len(eps)})
+        log(f"[control] {count} mic(s) {'muted' if mute else 'unmuted'}")
+        return web.json_response({"ok": True, "muted": mute, "count": count})
     except Exception as exc:
         log(f"[control] mic failed: {exc}")
         return web.json_response({"ok": False, "error": "Couldn't change the mic"}, status=500)
@@ -1004,13 +1103,12 @@ def do_action(name):
         _press(0x5B, 0x2C)  # Win + PrintScreen -> saved to Pictures\Screenshots
     elif name == "mute":
         if HAVE_VOLUME:
-            set_volume(mute=not _endpoint().GetMute())
+            toggle_mute()
         else:
             _press(0xAD)
     elif name in ("vol_up", "vol_down"):
         if HAVE_VOLUME:  # change the level directly - a volume key press would wake a sleeping screen
-            level = round(_endpoint().GetMasterVolumeLevelScalar() * 100) + (5 if name == "vol_up" else -5)
-            set_volume(level=level)
+            step_volume(5 if name == "vol_up" else -5)
         elif screen_is_off():
             raise RuntimeError("The laptop screen is off - wake it first")
         else:
@@ -1172,8 +1270,10 @@ async def controls_loop():
             log(f"[icons] failed: {exc}")
     state["status"]["volume"] = "ok" if HAVE_VOLUME else "pycaw not installed (buttons still work)"
     while True:
-        state["volume"] = read_volume()
-        state["mic"] = read_mic()
+        try:
+            state["volume"], state["mic"] = await audio_async(_audio_poll)
+        except Exception:
+            pass
         await asyncio.sleep(1)
 
 
@@ -1395,16 +1495,21 @@ async def game_loop():
 # ---------------------------------------------------------------- settings (Settings on the Tools page)
 # Saved in settings.json on this laptop (private, never uploaded - see .gitignore).
 SETTINGS_FILE = HERE / "settings.json"
-PAGE_IDS = ("home", "ctl", "tp", "tools")
+PAGE_IDS = ("home", "today", "ctl", "tp", "tools")
 TOOL_IDS = ("steer", "procs", "net", "play", "gh", "peek", "timer")
-CARD_IDS = ("music", "gameCard", "notifs", "volCard", "sysCard", "appsCard")
+CARD_IDS = ("music", "gameCard", "notifs", "volCard", "sysCard", "appsCard", "calCard", "todoCard", "relCard", "fxCard",
+            "siteCard")
+ACCENTS = ("blue", "green", "purple", "pink", "orange", "teal", "red")
+FX_CODES = ("", "USD", "EUR", "GBP", "LKR", "INR", "AED", "SAR", "QAR", "AUD", "CAD", "SGD", "JPY", "CNY", "MYR", "PKR",
+            "BDT", "NZD", "CHF")
 ALLOW_IDS = ("peek", "power", "remote")
 CLOCK2_IDS = ("America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "Europe/London",
               "Europe/Berlin", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney")  # powerful features: off until switched on, and the laptop enforces them
 SETTINGS_DEFAULT = {"pages": list(PAGE_IDS), "hidden_pages": [], "tools": list(TOOL_IDS), "hidden_tools": [],
                     "hidden_cards": [], "hidden_games": [], "weather": None, "units": "c", "look": "glass",
                     "reduce_motion": False, "clock2": "", "idle_home": 0, "dim_after": 0,
-                    "auto_game": True, "batt_high": 0, "batt_low": 0, "allow": {k: False for k in ALLOW_IDS}}
+                    "auto_game": True, "batt_high": 0, "batt_low": 0, "accent": "blue", "fx_from": "", "fx_to": "",
+                    "sites": [], "allow": {k: False for k in ALLOW_IDS}}
 BATT_HIGH_CHOICES = (0, 80, 85, 90, 95)  # "unplug the charger" reminder at this % (0 = off)
 BATT_LOW_CHOICES = (0, 10, 15, 20, 25, 30)  # "plug in" warning at this % (0 = off)
 IDLE_CHOICES = (0, 1, 2, 5, 10)        # minutes without a touch before going back to the first page (0 = never)
@@ -1422,6 +1527,21 @@ def _order(value, known):
 
 def _subset(value, known):
     return [v for v in known if isinstance(value, list) and v in value]
+
+
+def _clean_sites(value):
+    """Up to 8 web addresses to check (Today > Sites). Only http(s) addresses on the internet."""
+    out = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()[:200]
+        if not re.fullmatch(r"https?://[^\s/$.?#][^\s]*", url, re.I):
+            continue
+        name = str(item.get("name") or "").strip()[:40] or re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+        if url not in [o["url"] for o in out]:
+            out.append({"name": name, "url": url})
+    return out[:8]
 
 
 def _choice(value, choices):
@@ -1456,6 +1576,10 @@ def clean_settings(raw):
             "auto_game": raw.get("auto_game") is not False,  # show Game mode when a game starts (on unless switched off)
             "batt_high": _choice(raw.get("batt_high"), BATT_HIGH_CHOICES),
             "batt_low": _choice(raw.get("batt_low"), BATT_LOW_CHOICES),
+            "accent": raw.get("accent") if raw.get("accent") in ACCENTS else d["accent"],
+            "fx_from": raw.get("fx_from") if raw.get("fx_from") in FX_CODES else "",
+            "fx_to": raw.get("fx_to") if raw.get("fx_to") in FX_CODES else "",
+            "sites": _clean_sites(raw.get("sites")),
             "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
 
 
@@ -1506,6 +1630,11 @@ async def api_settings_save(request):
         return web.json_response({"ok": False, "error": "Couldn't save on the laptop"}, status=500)
     changes = [k for k in new if new[k] != SETTINGS[k]]
     weather_changed = new["weather"] != SETTINGS["weather"]
+    if new["sites"] != SETTINGS["sites"]:
+        TODAY_WAKE.set()
+    if (new["fx_from"], new["fx_to"]) != (SETTINGS["fx_from"], SETTINGS["fx_to"]):
+        state["fx"] = None
+        TODAY_WAKE.set()
     SETTINGS.clear()
     SETTINGS.update(new)
     if weather_changed:
@@ -1597,6 +1726,353 @@ async def weather_loop():
             except Exception as exc:
                 log(f"[weather] couldn't update ({exc.__class__.__name__}) - retrying in 2 min")
                 await _weather_wait(120)
+
+
+# ---------------------------------------------------------------- history graphs (tap a chip on the phone)
+HISTORY = collections.deque(maxlen=360)  # one sample every 20 s = the last 2 hours, kept in memory only
+HIST_FIELDS = ("t", "cpu", "ram", "gpu", "cpu_t", "gpu_t", "ping", "down", "up")
+
+
+async def history_loop():
+    while True:
+        sysd, hw, net = state.get("system") or {}, state.get("hw") or {}, state.get("net") or {}
+        def num(v):
+            return round(v, 1) if isinstance(v, (int, float)) else None
+        HISTORY.append([int(time.time()), num(sysd.get("cpu")), num(sysd.get("ram_pct")), num(hw.get("gpu_load")),
+                        num(hw.get("cpu_temp")), num(hw.get("gpu_temp")), num(net.get("ms")),
+                        num(sysd.get("down")), num(sysd.get("up"))])
+        await asyncio.sleep(20)
+
+
+async def api_history(_request):
+    return web.json_response({"fields": HIST_FIELDS, "step": 20, "pts": list(HISTORY)})
+
+
+# ---------------------------------------------------------------- Today page: calendar, to-do, currency, sites, releases
+# Your own data stays on this laptop in calendar.json / todo.json (never uploaded - see .gitignore).
+CAL_FILE, TODO_FILE, FX_FILE, TRAKT_CFG = HERE / "calendar.json", HERE / "todo.json", HERE / "fx.json", HERE / "trakt.json"
+TODAY_WAKE = asyncio.Event()
+
+
+def _read_json(path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def _write_json(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_calendar():
+    items = _read_json(CAL_FILE, {}).get("items", [])
+    return sorted([i for i in items if isinstance(i, dict) and i.get("date")], key=lambda i: (i["date"], i.get("time") or ""))
+
+
+def load_todo():
+    return [t for t in _read_json(TODO_FILE, {}).get("items", []) if isinstance(t, dict) and t.get("text")]
+
+
+state["calendar"] = load_calendar()
+state["todo"] = load_todo()
+
+
+async def api_calendar(request):
+    """{"op":"add","date":"YYYY-MM-DD","kind":"leave|reminder","text":..,"time":"HH:MM"?} or {"op":"delete","id":..}"""
+    try:
+        body = await request.json()
+        op = body.get("op")
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request"}, status=400)
+    items = load_calendar()
+    if op == "add":
+        date, kind = str(body.get("date") or ""), body.get("kind")
+        t = str(body.get("time") or "")
+        text = str(body.get("text") or "").strip()[:80]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or kind not in ("leave", "reminder"):
+            return web.json_response({"ok": False, "error": "Pick a day and a type"}, status=400)
+        if t and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
+            return web.json_response({"ok": False, "error": "Time looks wrong"}, status=400)
+        if kind == "reminder" and not text:
+            return web.json_response({"ok": False, "error": "Type what to remind you about"}, status=400)
+        if len(items) >= 500:
+            return web.json_response({"ok": False, "error": "Calendar is full - delete some old items"}, status=400)
+        items.append({"id": secrets.token_hex(4), "date": date, "kind": kind, "text": text or "Leave", "time": t if kind == "reminder" else ""})
+    elif op == "delete":
+        items = [i for i in items if i.get("id") != body.get("id")]
+    else:
+        return web.json_response({"ok": False, "error": "Unknown action"}, status=400)
+    _write_json(CAL_FILE, {"items": items})
+    state["calendar"] = load_calendar()
+    return web.json_response({"ok": True})
+
+
+async def api_todo(request):
+    """{"op":"add","text":..} | {"op":"toggle","id":..} | {"op":"delete","id":..} | {"op":"clear_done"}"""
+    try:
+        body = await request.json()
+        op = body.get("op")
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request"}, status=400)
+    items = load_todo()
+    if op == "add":
+        text = str(body.get("text") or "").strip()[:120]
+        if not text:
+            return web.json_response({"ok": False, "error": "Type something first"}, status=400)
+        if len(items) >= 100:
+            return web.json_response({"ok": False, "error": "List is full - clear done items"}, status=400)
+        items.append({"id": secrets.token_hex(4), "text": text, "done": False, "at": int(time.time())})
+    elif op == "toggle":
+        for t in items:
+            if t.get("id") == body.get("id"):
+                t["done"] = not t.get("done")
+    elif op == "delete":
+        items = [t for t in items if t.get("id") != body.get("id")]
+    elif op == "clear_done":
+        items = [t for t in items if not t.get("done")]
+    else:
+        return web.json_response({"ok": False, "error": "Unknown action"}, status=400)
+    _write_json(TODO_FILE, {"items": items})
+    state["todo"] = load_todo()
+    return web.json_response({"ok": True})
+
+
+async def _fx_update(http):
+    """Daily rate from ExchangeRate-API's free open endpoint (no key; they ask for a credit link - shown on the card)."""
+    a, b = SETTINGS["fx_from"], SETTINGS["fx_to"]
+    if not a or not b or a == b:
+        state["fx"] = None
+        return
+    async with http.get(f"https://open.er-api.com/v6/latest/{a}") as resp:
+        data = await resp.json(content_type=None)
+    if data.get("result") != "success" or b not in (data.get("rates") or {}):
+        raise RuntimeError(str(data.get("error-type") or "no rate")[:60])
+    rate = float(data["rates"][b])
+    hist = _read_json(FX_FILE, {})
+    key = f"{a}-{b}"
+    days = hist.get(key, {})
+    days[time.strftime("%Y-%m-%d")] = rate
+    days = dict(sorted(days.items())[-30:])  # last 30 days, one value per day
+    hist[key] = days
+    _write_json(FX_FILE, hist)
+    vals = list(days.values())
+    state["fx"] = {"from": a, "to": b, "rate": rate, "prev": vals[-2] if len(vals) > 1 else None, "hist": vals,
+                   "at": time.time()}
+
+
+async def _site_check(http, site):
+    t0 = time.monotonic()
+    try:
+        async with http.get(site["url"], allow_redirects=True, timeout=ClientTimeout(total=10),
+                            headers={"User-Agent": "the-deskboard status check"}) as resp:
+            await resp.content.read(1024)
+            ok = resp.status < 400
+            return {**site, "up": ok, "code": resp.status, "ms": round((time.monotonic() - t0) * 1000)}
+    except Exception as exc:
+        return {**site, "up": False, "code": None, "ms": None, "why": exc.__class__.__name__}
+
+
+async def today_loop():
+    """Sites every 2 minutes, currency every 6 hours. Changing either in Settings checks straight away."""
+    async with ClientSession(timeout=ClientTimeout(total=12)) as http:
+        last_fx = 0.0
+        while True:
+            sites = SETTINGS["sites"]
+            if sites:
+                res = await asyncio.gather(*[_site_check(http, s) for s in sites])
+                was = {s["url"]: s.get("up") for s in (state.get("sites") or [])}
+                for r in res:
+                    if was.get(r["url"]) is not None and was[r["url"]] != r["up"]:
+                        log(f"[sites] {r['name']} is {'back up' if r['up'] else 'DOWN'}")
+                state["sites"] = [{**r, "at": int(time.time())} for r in res]
+            else:
+                state["sites"] = []
+            want = (SETTINGS["fx_from"], SETTINGS["fx_to"])
+            if want[0] and want[1] and (time.time() - last_fx > 6 * 3600 or not state.get("fx")
+                                        or (state["fx"]["from"], state["fx"]["to"]) != want):
+                try:
+                    await _fx_update(http)
+                    last_fx = time.time()
+                except Exception as exc:
+                    log(f"[fx] couldn't update ({exc.__class__.__name__}: {str(exc)[:80]})")
+            elif not want[0] or not want[1]:
+                state["fx"] = None
+            try:
+                await asyncio.wait_for(TODAY_WAKE.wait(), 120)
+            except asyncio.TimeoutError:
+                pass
+            TODAY_WAKE.clear()
+
+
+async def api_github_sites(_request):
+    """Your GitHub repos that have a website (GitHub Pages or a homepage link), to add to Sites in one tap."""
+    token = gh_token()
+    if not token:
+        return web.json_response({"ok": False, "error": "Connect GitHub first (127.0.0.1:8765/github on the laptop)"}, status=400)
+    try:
+        async with HTTP["session"].get("https://api.github.com/user/repos", params={"per_page": 100, "sort": "pushed"},
+                                       headers={"Authorization": f"Bearer {token}", "User-Agent": "the-deskboard",
+                                                "Accept": "application/vnd.github+json"}) as resp:
+            repos = await resp.json(content_type=None)
+        if resp.status != 200 or not isinstance(repos, list):
+            raise RuntimeError(f"GitHub said {resp.status}")
+    except Exception as exc:
+        log(f"[sites] couldn't list GitHub repos: {exc}")
+        return web.json_response({"ok": False, "error": "Couldn't read your GitHub repos"}, status=502)
+    out = []
+    for r in repos:
+        login = ((r.get("owner") or {}).get("login") or "").lower()
+        if r.get("homepage"):
+            url = r["homepage"] if r["homepage"].startswith("http") else "https://" + r["homepage"]
+            out.append({"name": r["name"], "url": url})
+        elif r.get("has_pages"):
+            url = f"https://{login}.github.io/" if r["name"].lower() == f"{login}.github.io" else f"https://{login}.github.io/{r['name']}/"
+            out.append({"name": r["name"], "url": url})
+    return web.json_response({"ok": True, "sites": out[:30]})
+
+
+# ---- Releases: next episodes of the shows you follow, through Trakt (Hobi syncs your list to Trakt).
+# Reads your PUBLIC Trakt profile with an API key only - it doesn't log in as you, so it doesn't use up the
+# one app connection free Trakt accounts get (that one stays with Hobi).
+TRAKT_WAKE = asyncio.Event()
+
+
+def trakt_cfg():
+    c = _read_json(TRAKT_CFG, {})
+    return (str(c.get("user") or "").strip(), str(c.get("client_id") or "").strip())
+
+
+async def _trakt_get(http, path, cid, params=None):
+    async with http.get("https://api.trakt.tv" + path, params=params or {},
+                        headers={"trakt-api-version": "2", "trakt-api-key": cid, "Content-Type": "application/json",
+                                 "User-Agent": "the-deskboard"}) as resp:
+        if resp.status == 204:
+            return None
+        if resp.status in (401, 403):
+            raise PermissionError(resp.status)
+        if resp.status == 404:
+            raise LookupError("not found")
+        resp.raise_for_status()
+        return await resp.json(content_type=None)
+
+
+async def trakt_loop():
+    async with ClientSession(timeout=ClientTimeout(total=15)) as http:
+        while True:
+            user, cid = trakt_cfg()
+            if not user or not cid:
+                state["releases"] = {"ok": False, "setup": True}
+                wait = 3600
+            else:
+                try:
+                    u = urllib.parse.quote(user)
+                    watched = await _trakt_get(http, f"/users/{u}/watched/shows", cid, {"extended": "noseasons", "limit": 100}) or []
+                    watch = await _trakt_get(http, f"/users/{u}/watchlist/shows", cid, {"limit": 50}) or []
+                    recent_cut = time.time() - 200 * 86400  # shows you watched in the last ~6 months, plus your watchlist
+                    shows = {}
+                    for w in sorted(watched, key=lambda w: w.get("last_watched_at") or "", reverse=True):
+                        try:
+                            seen = time.mktime(time.strptime(w["last_watched_at"][:19], "%Y-%m-%dT%H:%M:%S"))
+                        except Exception:
+                            seen = 0
+                        if seen >= recent_cut:
+                            shows[w["show"]["ids"]["trakt"]] = w["show"]
+                    for w in watch:
+                        shows.setdefault(w["show"]["ids"]["trakt"], w["show"])
+                    items = []
+                    for sid, show in list(shows.items())[:40]:
+                        ep = await _trakt_get(http, f"/shows/{sid}/next_episode", cid, {"extended": "full"})
+                        if ep and ep.get("first_aired"):
+                            at = calendar_utc(ep["first_aired"])
+                            if at and at - time.time() < 30 * 86400:
+                                items.append({"show": show["title"], "s": ep.get("season"), "e": ep.get("number"),
+                                              "title": ep.get("title") or "", "at": at})
+                        await asyncio.sleep(0.3)  # be gentle with Trakt
+                    items.sort(key=lambda i: i["at"])
+                    state["releases"] = {"ok": True, "items": items[:12], "shows": len(shows), "at": time.time()}
+                    wait = 3 * 3600
+                except PermissionError:
+                    state["releases"] = {"ok": False, "error": "Trakt said no - is your profile public and the Client ID right?"}
+                    log("[releases] Trakt refused (profile private or wrong Client ID)")
+                    wait = 3600
+                except LookupError:
+                    state["releases"] = {"ok": False, "error": "Trakt doesn't know that username"}
+                    wait = 3600
+                except Exception as exc:
+                    log(f"[releases] couldn't update ({exc.__class__.__name__}: {str(exc)[:80]})")
+                    wait = 600
+            try:
+                await asyncio.wait_for(TRAKT_WAKE.wait(), wait)
+            except asyncio.TimeoutError:
+                pass
+            TRAKT_WAKE.clear()
+
+
+def calendar_utc(iso):
+    """'2026-12-02T15:00:00.000Z' -> epoch seconds."""
+    try:
+        import calendar as _cal
+        return _cal.timegm(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S"))
+    except Exception:
+        return None
+
+
+TRAKT_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Connect Trakt</title>
+<style>body{font-family:system-ui,Segoe UI,sans-serif;background:#0b0d12;color:#e8ebf2;max-width:700px;margin:40px auto;padding:0 20px;line-height:1.55}
+h1{font-size:24px}ol li{margin:8px 0}code{background:#1c2130;padding:2px 6px;border-radius:5px}a{color:#7aa8ff}
+input{width:100%;padding:11px;border-radius:9px;border:1px solid #333a4d;background:#151922;color:#fff;font-size:15px;margin:6px 0 12px}
+button{background:#ed1c24;color:#fff;border:0;border-radius:999px;padding:11px 22px;font-weight:700;font-size:15px;cursor:pointer}
+.dim{color:#8a92a6}</style></head><body>
+<h1>Releases: connect Trakt</h1>
+<p class="dim">Status: <b>{status}</b></p>
+<p>The Releases card shows the next episodes of the shows you follow. If you use <b>Hobi</b>, turn on its <b>Trakt sync</b>
+so your list is on Trakt too.</p>
+<ol>
+<li>On <a href="https://trakt.tv/settings" target="_blank">trakt.tv/settings</a>, untick <b>Private</b> so the dashboard can read your list
+(anyone could then see what you watch on Trakt).</li>
+<li>Open <a href="https://trakt.tv/oauth/applications/new" target="_blank">trakt.tv/oauth/applications/new</a>. Name: <code>The DeskBoard</code>.
+Redirect URI: <code>urn:ietf:wg:oauth:2.0:oob</code>. Leave the rest, click <b>Save app</b>.</li>
+<li>Copy the <b>Client ID</b> and paste it below with your Trakt username. The dashboard never logs in as you,
+so Hobi keeps your one free app connection.</li>
+</ol>
+<form method="post" action="/trakt/setup">
+<label>Trakt username</label><input name="user" value="{user}" placeholder="your-trakt-name" autocomplete="off" required>
+<label>Client ID</label><input name="client_id" type="password" placeholder="64 letters and numbers" autocomplete="off" required>
+<button type="submit">Save</button></form>
+</body></html>"""
+
+
+async def trakt_page(_request):
+    r = state.get("releases") or {}
+    user, cid = trakt_cfg()
+    status = ("connected - " + str(r.get("shows", 0)) + " shows followed" if r.get("ok")
+              else r.get("error") or ("not connected" if not cid else "checking..."))
+    return web.Response(text=TRAKT_PAGE.replace("{status}", html.escape(status)).replace("{user}", html.escape(user)),
+                        content_type="text/html")
+
+
+async def trakt_setup(request):
+    form = await request.post()
+    user, cid = (form.get("user") or "").strip(), (form.get("client_id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", user) or not re.fullmatch(r"[a-f0-9]{64}", cid):
+        return web.Response(text=DONE_PAGE.replace("{title}", "That doesn't look right")
+                            .replace("{msg}", "The username is your Trakt name; the Client ID is 64 letters and numbers. Go back and try again."),
+                            content_type="text/html")
+    _write_json(TRAKT_CFG, {"user": user, "client_id": cid})
+    state["releases"] = {"ok": False, "setup": False}
+    TRAKT_WAKE.set()
+    log(f"[releases] Trakt saved for {user}")
+    return web.Response(text=DONE_PAGE.replace("{title}", "Trakt connected")
+                        .replace("{msg}", "Releases appear on the Today page within a minute. You can close this tab."),
+                        content_type="text/html")
+
+
+async def api_releases_refresh(_request):
+    TRAKT_WAKE.set()
+    return web.json_response({"ok": True})
 
 
 # ---------------------------------------------------------------- GitHub card (contributions, streak, recent repos)
@@ -2859,7 +3335,7 @@ async def _push_state(ws, remote):
 
 
 SLOW_KEYS = ("games", "shortcuts", "notifications", "spotify", "weather", "steer_keys", "pad", "status", "github",
-             "settings")
+             "settings", "calendar", "todo", "fx", "sites", "releases")
 
 
 async def api_art(_request):
@@ -3004,11 +3480,106 @@ def _load_phone_ip():
     return _PHONE_IP["ip"]
 
 
-def _save_phone_ip(ip):
+def _load_phone_serial():
     try:
-        PHONE_FILE.write_text(json.dumps({"ip": ip}), encoding="utf-8")
+        return json.loads(PHONE_FILE.read_text(encoding="utf-8")).get("serial") or None
+    except Exception:
+        return None
+
+
+def _update_phone_file(**changes):
+    """Merge changes into phone.json (ip, serial, boot) without losing the other keys."""
+    try:
+        data = json.loads(PHONE_FILE.read_text(encoding="utf-8"))
+        data = data if isinstance(data, dict) else {}
+    except Exception:
+        data = {}
+    data.update({k: v for k, v in changes.items() if v is not None})
+    try:
+        PHONE_FILE.write_text(json.dumps(data), encoding="utf-8")
     except Exception:
         pass
+
+
+def _save_phone_ip(ip, serial=None):
+    _update_phone_file(ip=ip, serial=serial)
+
+
+async def check_phone_restart(adb, serial):
+    """Ask the phone when it last started. If that changed since last time, log when and why
+    (Android's boot reason, e.g. 'reboot', 'shutdown,battery' = battery ran out, 'reboot,ota' = update)."""
+    code, out = await _adb(adb, "-s", serial, "shell", "cat /proc/uptime; getprop sys.boot.reason", timeout=8)
+    lines = out.splitlines()
+    m = re.match(r"(\d+(?:\.\d+)?)\s", lines[0] + " ") if code == 0 and lines else None
+    if not m:
+        return
+    boot = int(time.time() - float(m.group(1)))
+    reason = lines[1].strip() if len(lines) > 1 and lines[1].strip() else "unknown"
+    try:
+        last = json.loads(PHONE_FILE.read_text(encoding="utf-8")).get("boot")
+    except Exception:
+        last = None
+    if last is None or abs(boot - int(last)) > 120:  # uptime readings wobble a little - only a real restart counts
+        when = datetime.fromtimestamp(boot).strftime("%Y-%m-%d %H:%M")
+        if last is None:
+            log(f"[phone] phone has been on since {when} (last start reason: {reason})")
+        else:
+            log(f"[phone] the phone RESTARTED at {when} - reason: {reason}")
+        _update_phone_file(boot=boot)
+
+
+SEARCH_EVERY = 60  # seconds between network searches while the phone can't be found
+
+
+def _search_prefixes(old_ip):
+    """Which home networks (x.y.z.) to search: the one the phone was last on, plus the laptop's own."""
+    prefixes = []
+    for ip in [old_ip] + [a.address for addrs in psutil.net_if_addrs().values() for a in addrs
+                         if a.family == socket.AF_INET]:
+        if not ip:
+            continue
+        p = ip.rsplit(".", 1)[0] + "."
+        private = ip.startswith(("192.168.", "10.")) or re.match(r"172\.(1[6-9]|2\d|3[01])\.", ip)
+        if private and p not in prefixes:
+            prefixes.append(p)
+    return prefixes[:3]  # never more than a few networks (VPNs, virtual adapters...)
+
+
+async def _port_open(ip, port, timeout=0.6):
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
+        writer.close()
+        return True
+    except Exception:
+        return False
+
+
+async def find_phone_on_network(adb, old_ip, serial):
+    """The phone's Wi-Fi address changed (the router gave it a new one). Look for it on the home network:
+    any address with wireless ADB open (port 5555) is tried, and only accepted if adb says it is
+    authorised for this laptop AND (when known) its serial number matches. Returns the new IP or None."""
+    own = {a.address for addrs in psutil.net_if_addrs().values() for a in addrs if a.family == socket.AF_INET}
+    sem = asyncio.Semaphore(64)
+
+    async def probe(ip):
+        async with sem:
+            return ip if await _port_open(ip, ADB_TCP_PORT) else None
+
+    for prefix in _search_prefixes(old_ip):
+        candidates = [f"{prefix}{n}" for n in range(1, 255) if f"{prefix}{n}" not in own and f"{prefix}{n}" != old_ip]
+        found = [ip for ip in await asyncio.gather(*(probe(ip) for ip in candidates)) if ip]
+        for ip in found:
+            wserial = f"{ip}:{ADB_TCP_PORT}"
+            await _adb(adb, "connect", wserial, timeout=6)
+            devs = await _adb_devices(adb)
+            ok = devs.get(wserial) == "device"
+            if ok and serial:
+                _, got = await _adb(adb, "-s", wserial, "shell", "getprop ro.serialno", timeout=6)
+                ok = got.strip() == serial
+            if ok:
+                return ip
+            await _adb(adb, "disconnect", wserial)  # not our phone - leave it alone
+    return None
 
 
 async def _adb(adb, *args, timeout=15):
@@ -3044,7 +3615,10 @@ async def usb_loop():
         return
     log(f"[USB] using {adb}")
     phone_ip = _load_phone_ip()
-    last, opened, next_wifi_try = None, False, 0.0
+    phone_serial = _load_phone_serial()
+    last, opened, next_wifi_try, next_search = None, False, 0.0, 0.0
+    lost_note, search_gap = None, SEARCH_EVERY
+    was_linked = False
     while True:
         if not Path(adb).is_file():  # folder was moved - look again
             found = find_adb()
@@ -3067,9 +3641,14 @@ async def usb_loop():
                 # learn the phone's current Wi-Fi address
                 _, out = await _adb(adb, "-s", serial, "shell", "ip -f inet addr show wlan0")
                 m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+                if not phone_serial:
+                    _, sn = await _adb(adb, "-s", serial, "shell", "getprop ro.serialno")
+                    if re.fullmatch(r"[A-Za-z0-9]{6,32}", sn.strip()):
+                        phone_serial = sn.strip()
+                        _save_phone_ip(m.group(1) if m else phone_ip, phone_serial)
                 if m and m.group(1) != phone_ip:
                     phone_ip = m.group(1)
-                    _save_phone_ip(phone_ip)
+                    _save_phone_ip(phone_ip, phone_serial)
                     log(f"[Wi-Fi] phone's Wi-Fi address is {phone_ip}")
                 # switch on wireless ADB (lasts until the phone restarts)
                 if phone_ip:
@@ -3094,6 +3673,21 @@ async def usb_loop():
                     devs = await _adb_devices(adb)
                     if devs.get(wserial) != "device":
                         next_wifi_try = time.monotonic() + 15  # phone away/asleep - don't hammer it
+                        if not links and time.monotonic() >= next_search:
+                            next_search = time.monotonic() + search_gap
+                            search_gap = min(search_gap * 2, 600)  # phone out of the house: back off to 10 min
+                            log(f"[Wi-Fi] phone not answering at {phone_ip} - searching the home network...")
+                            new_ip = await find_phone_on_network(adb, phone_ip, phone_serial)
+                            if new_ip:
+                                await _adb(adb, "disconnect", wserial)
+                                phone_ip, wserial = new_ip, f"{new_ip}:{ADB_TCP_PORT}"
+                                _save_phone_ip(phone_ip, phone_serial)
+                                log(f"[Wi-Fi] found the phone at its new address {phone_ip}")
+                                lost_note = None
+                                devs = await _adb_devices(adb)
+                            else:
+                                lost_note = ("phone not found on Wi-Fi - if it restarted, plug in USB once "
+                                             "to switch wireless back on")
                 if devs.get(wserial) == "device":
                     code, _ = await _adb(adb, "-s", wserial, "reverse", f"tcp:{PORT}", f"tcp:{PORT}")
                     if code == 0:
@@ -3104,6 +3698,12 @@ async def usb_loop():
 
             ADB_NOW.update(adb=adb, serial=any_serial)
             if links:
+                lost_note, search_gap, next_search = None, SEARCH_EVERY, 0.0
+                if not was_linked:
+                    try:
+                        await check_phone_restart(adb, any_serial)
+                    except Exception:
+                        pass
                 if not opened and not APP_FLAG.exists():
                     await _adb(adb, "-s", any_serial, "shell", "am", "start", "-a", "android.intent.action.VIEW",
                                "-d", f"http://localhost:{PORT}/?key={KEY}")
@@ -3113,8 +3713,9 @@ async def usb_loop():
             else:
                 opened = False
                 state["link"] = {"usb": False, "wifi": False}
-                msg = "waiting for phone (" + ("; ".join(notes) if notes else
+                msg = "waiting for phone (" + ("; ".join(notes) if notes else lost_note or
                       "plug in USB" + (f", or Wi-Fi at {phone_ip}" if phone_ip else "")) + ")"
+            was_linked = bool(links)
         except Exception as exc:
             msg = f"adb error: {exc}"
         if msg != last:
@@ -3281,7 +3882,7 @@ async def api_action(request):
     if os.name != "nt":
         return web.json_response({"ok": False, "error": "Windows only"}, status=503)
     try:
-        do_action(name)  # all instant calls; stays on this thread so the COM volume object is valid
+        do_action(name)  # all instant calls; volume ones are handed to the audio thread
         log(f"[control] {name}")
         return web.json_response({"ok": True})
     except Exception as exc:
@@ -3298,8 +3899,8 @@ async def api_volume(request):
     if not HAVE_VOLUME:
         return web.json_response({"ok": False, "error": "pycaw not installed"}, status=503)
     try:
-        set_volume(level=level, mute=False if level > 0 else None)
-        state["volume"] = read_volume()
+        await audio_async(set_volume, level, False if level > 0 else None)
+        state["volume"] = await audio_async(read_volume)
         return web.json_response({"ok": True})
     except Exception as exc:
         log(f"[control] volume failed: {exc}")
@@ -3407,7 +4008,7 @@ async def start_background(app):
     start_display_watch()
     if steer_keys()["mode"] == "pad":
         pad_get()  # controller mode was on last time: plug the virtual controller back in
-    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
+    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
 
 
 async def stop_background(app):
@@ -3477,6 +4078,13 @@ def main():
     app.router.add_post("/api/speedtest", api_speedtest)
     app.router.add_post("/api/mic", api_mic)
     app.router.add_route("*", "/api/mixer", api_mixer)
+    app.router.add_get("/api/history", api_history)
+    app.router.add_post("/api/calendar", api_calendar)
+    app.router.add_post("/api/todo", api_todo)
+    app.router.add_get("/api/github/sites", api_github_sites)
+    app.router.add_post("/api/releases/refresh", api_releases_refresh)
+    app.router.add_get("/trakt", trakt_page)
+    app.router.add_post("/trakt/setup", trakt_setup)
     app.router.add_post("/api/power/{name}", api_power)
     app.router.add_get("/api/settings", api_settings_get)
     app.router.add_post("/api/settings", api_settings_save)

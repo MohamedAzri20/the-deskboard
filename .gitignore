@@ -7,12 +7,18 @@ github.json
 alerts.json
 settings.json
 settings.tmp
+calendar.json
+todo.json
+fx.json
+trakt.json
+*.tmp
 
 # --- personal data that stays on this laptop ---
 shortcuts.json
 playtime.json
 net_usage.json
 dashboard.log
+dashboard.old.log
 dashboard.pid
 app_installed.flag
 .installed*
