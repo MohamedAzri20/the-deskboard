@@ -2111,16 +2111,16 @@ button{background:#ed1c24;color:#fff;border:0;border-radius:999px;padding:11px 2
 <p>The Releases card shows the next episodes of the shows you follow. If you use <b>Hobi</b>, turn on its <b>Trakt sync</b>
 so your list is on Trakt too.</p>
 <ol>
-<li>On <a href="https://trakt.tv/settings" target="_blank">trakt.tv/settings</a>, untick <b>Private</b> so the dashboard can read your list
+<li>On <a href="https://app.trakt.tv/settings/account" target="_blank">Trakt › Settings › Account</a>, turn off <b>Private Account</b> so the dashboard can read your list
 (anyone could then see what you watch on Trakt).</li>
-<li>Open <a href="https://trakt.tv/oauth/applications/new" target="_blank">trakt.tv/oauth/applications/new</a>. Name: <code>The DeskBoard</code>.
-Redirect URI: <code>urn:ietf:wg:oauth:2.0:oob</code>. Leave the rest, click <b>Save app</b>.</li>
+<li>Open <a href="https://developer.trakt.tv/apps/new" target="_blank">developer.trakt.tv/apps/new</a> (sign in at the top). Name: <code>The DeskBoard</code>,
+type <b>Development</b>, redirect URI: <code>urn:ietf:wg:oauth:2.0:oob</code>. Click <b>Create app</b>.</li>
 <li>Copy the <b>Client ID</b> and paste it below with your Trakt username. The dashboard never logs in as you,
 so Hobi keeps your one free app connection.</li>
 </ol>
 <form method="post" action="/trakt/setup">
 <label>Trakt username</label><input name="user" value="{user}" placeholder="your-trakt-name" autocomplete="off" required>
-<label>Client ID</label><input name="client_id" type="password" placeholder="64 letters and numbers" autocomplete="off" required>
+<label>Client ID</label><input name="client_id" type="password" placeholder="from your app's Credentials" autocomplete="off" required>
 <button type="submit">Save</button></form>
 </body></html>"""
 
@@ -2137,9 +2137,9 @@ async def trakt_page(_request):
 async def trakt_setup(request):
     form = await request.post()
     user, cid = (form.get("user") or "").strip(), (form.get("client_id") or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", user) or not re.fullmatch(r"[a-f0-9]{64}", cid):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", user) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", cid):
         return web.Response(text=DONE_PAGE.replace("{title}", "That doesn't look right")
-                            .replace("{msg}", "The username is your Trakt name; the Client ID is 64 letters and numbers. Go back and try again."),
+                            .replace("{msg}", "The username is your Trakt name; the Client ID is the long code on your Trakt app's page. Go back and try again."),
                             content_type="text/html")
     _write_json(TRAKT_CFG, {"user": user, "client_id": cid})
     state["releases"] = {"ok": False, "setup": False}
