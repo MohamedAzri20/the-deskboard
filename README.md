@@ -139,6 +139,9 @@ Found a security problem? Please open an issue without the details and ask for a
   backdrop blurred once instead of a live blur, so it stays smooth on old phones. Heavier checks (process
   list, brightness) only run while they're on screen. Phone input is ignored while the laptop screen is off
   or the lid is closed.
+- Ghost touches (some phones register touches nobody made, often while charging) can't move the laptop's
+  mouse: the touchpad locks after a minute unused, and touches a finger can't make are ignored. Each minute
+  with input from the phone is noted in `dashboard.log`, so you can tell what the phone sent.
 - If something goes wrong, `dashboard.log` has it: crashes, errors and freezes (with where it got stuck) are
   all written there, even when it runs hidden.
 

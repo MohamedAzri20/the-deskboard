@@ -252,6 +252,11 @@
 
   /* ================= TOUCHPAD ================= */
   .tp { display: grid; grid-template-columns: 1fr 168px; gap: 10px; }
+  #padLock { position: absolute; inset: 0; z-index: 5; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+             background: rgba(10,12,18,.72); border-radius: inherit; font-size: 15px; }
+  #padLock span { color: var(--dim); font-size: 13px; }
+  #pad.padHold #padLock { display: flex; }
+  #pad { position: relative; }
   #pad { touch-action: none; display: grid; place-items: center; cursor: crosshair;
     background: radial-gradient(120% 120% at 50% 50%, rgba(122,168,255,.06), transparent 60%), var(--card); }
   .padHint { color: var(--faint); font-size: 12.5px; text-align: center; line-height: 1.7; pointer-events: none; }
@@ -851,7 +856,7 @@
 
     <!-- ======== TOUCHPAD ======== -->
     <section class="page tp">
-      <div class="card" id="pad">
+      <div class="card" id="pad"><div id="padLock"><b>&#128274; Touchpad locked</b><span>Tap to unlock</span></div>
         <div id="padConn"><i class="dot"></i><span>Connecting</span></div>
         <div class="padHint"><b>Touchpad</b><br>1 finger: move &middot; tap: click<br>2 fingers: scroll &middot; tap: right-click &middot; pinch: zoom</div>
         <div id="padDot"></div>
@@ -1402,23 +1407,49 @@
     var r = pad.getBoundingClientRect(), d = document.createElement("i"); d.className = "ripple";
     d.style.left = (x - r.left) + "px"; d.style.top = (y - r.top) + "px"; pad.appendChild(d); setTimeout(function () { d.remove(); }, 500);
   }
+  // ---------- ghost-touch protection: lock after a while untouched + ignore touches a finger can't make
+  var padLastUse = Date.now(), padUnlockAt = 0;
+  function padHeld() { return pad.classList.contains("padHold"); }
+  setInterval(function () {
+    var secs = SET.tp_lock == null ? 60 : SET.tp_lock;
+    if (secs && !padHeld() && !g && Date.now() - padLastUse > secs * 1000) pad.classList.add("padHold");
+    if (!secs) pad.classList.remove("padHold");
+  }, 2000);
+  $("padLock").addEventListener("touchstart", function (e) {   // this touch only unlocks - nothing goes to the laptop
+    e.preventDefault(); e.stopPropagation(); pad.classList.remove("padHold"); padLastUse = Date.now(); padUnlockAt = Date.now();
+  }, { passive: false });
+  $("padLock").addEventListener("touchend", function (e) { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+  $("padLock").addEventListener("click", function (e) { e.stopPropagation(); pad.classList.remove("padHold"); padLastUse = Date.now(); });
   pad.addEventListener("touchstart", function (e) {
     e.preventDefault();
+    if (padHeld() || Date.now() - padUnlockAt < 250) return;
+    padLastUse = Date.now();
+    if (e.touches.length >= 3) { if (g) g.ghost = true; return; }   // 3+ fingers isn't a gesture we use: likely phantom touches
     var c = centroid(e.touches);
-    if (!g) g = { start: Date.now(), maxT: 0, moved: 0, mode: null };
+    if (!g) g = { start: Date.now(), maxT: 0, moved: 0, mode: null, moves: 0 };
+    if (e.touches.length === 2) g.twoAt = Date.now();
     g.maxT = Math.max(g.maxT, e.touches.length); g.last = c; g.spread = spread(e.touches); g.pinch = 0;
     pad.classList.add("touching"); var r = pad.getBoundingClientRect();
     padDot.style.left = (c.x - r.left) + "px"; padDot.style.top = (c.y - r.top) + "px";
   }, { passive: false });
   pad.addEventListener("touchmove", function (e) {
-    e.preventDefault(); if (!g) return;
+    e.preventDefault(); if (!g || g.ghost || padHeld()) return;
+    padLastUse = Date.now();
+    if (e.touches.length >= 3) { g.ghost = true; return; }
     var c = centroid(e.touches), dx = c.x - g.last.x, dy = c.y - g.last.y; g.last = c;
+    if (Math.abs(dx) + Math.abs(dy) > 160) { g.jump = true; return; }   // a finger can't jump this far between two frames
+    g.moves++;
     g.moved += Math.abs(dx) + Math.abs(dy);
     var r = pad.getBoundingClientRect(); padDot.style.left = (c.x - r.left) + "px"; padDot.style.top = (c.y - r.top) + "px";
     if (e.touches.length === 1 && g.maxT === 1) { queueMove(dx, dy); return; }
     if (e.touches.length >= 2) {
-      var sp = spread(e.touches); g.pinch += sp - g.spread; g.spread = sp;
-      if (g.mode !== "scroll" && Math.abs(g.pinch) > 45) { g.mode = "pinch"; wsSend({ t: "zoom", d: g.pinch > 0 ? 1 : -1 }); g.pinch = 0; return; }
+      var sp = spread(e.touches);
+      if (Math.abs(sp - g.spread) > 100) { g.jump = true; g.spread = sp; return; }   // fingers don't spread 100 px in one frame
+      g.pinch += sp - g.spread; g.spread = sp;
+      // real pinches build up over several moves after both fingers land; phantom "pinches" jump in one go
+      if (g.mode !== "scroll" && Math.abs(g.pinch) > 45 && SET.tp_pinch !== false && g.moves >= 3 && Date.now() - (g.twoAt || 0) > 80) {
+        g.mode = "pinch"; wsSend({ t: "zoom", d: g.pinch > 0 ? 1 : -1 }); g.pinch = 0; return;
+      }
       if (g.mode === "pinch") return;
       if (Math.abs(dy) > 0.5) { g.mode = "scroll"; accWheel += dy * 5; }
       var w = Math.trunc(accWheel / 40) * 40;
@@ -1428,7 +1459,8 @@
   pad.addEventListener("touchend", function (e) {
     e.preventDefault(); if (!g) return;
     if (e.touches.length) { g.last = centroid(e.touches); g.spread = spread(e.touches); return; }
-    var quick = Date.now() - g.start < 250, still = g.moved < 12;
+    if (g.ghost) { g = null; accWheel = 0; pad.classList.remove("touching"); return; }
+    var quick = Date.now() - g.start < 250, still = g.moved < 12 && !g.jump;   // a "tap" that jumped is a phantom
     if (quick && still) {
       var ch = e.changedTouches[0]; ripple(ch.clientX, ch.clientY);
       wsSend({ t: "click", b: g.maxT >= 2 ? "right" : "left" });
@@ -2304,7 +2336,7 @@
   // ---------- Settings (saved on the laptop in settings.json; a copy is cached on the phone so the layout shows instantly)
   var SET_DEFAULT = { pages: ["home", "today", "ctl", "tp", "tools"], hidden_pages: [], tools: ["steer", "procs", "net", "play", "gh", "peek", "timer"],
     hidden_tools: [], hidden_cards: [], hidden_games: [], weather: null, units: "c", look: "glass", reduce_motion: false, clock2: "", idle_home: 0, dim_after: 0, auto_game: true, batt_high: 0, batt_low: 0,
-    accent: "blue", fx_from: "", fx_to: "", sites: [],
+    accent: "blue", fx_from: "", fx_to: "", sites: [], tp_lock: 60, tp_pinch: true,
     allow: { peek: false, power: false, remote: false } };
   function setCopy(o) { return JSON.parse(JSON.stringify(o)); }
   var SET = (function () { try { var c = JSON.parse(sget("dd_set")); if (c && c.pages && c.allow) return c; } catch (e) {} return setCopy(SET_DEFAULT); })();
@@ -2407,6 +2439,9 @@
       var opt = function (id, list, cur, unit) { return '<select id="' + id + '" class="sSel">' + list.map(function (m) { return '<option value="' + m + '"' + (cur === m ? ' selected' : '') + '>' + (m ? m + ' ' + unit : 'Never') + '</option>'; }).join("") + '</select>'; };
       h = '<div class="sRow"><span class="si">\uD83C\uDFE0</span><span class="sn">Go back to the first page<small>Closes any open tool too (not while steering or peeking)</small></span>' + opt("stIdle", [0, 1, 2, 5, 10], D.idle_home || 0, "min") + '</div>' +
         '<div class="sRow"><span class="si">\uD83C\uDF19</span><span class="sn">Dim the screen<small>Touch anywhere to wake - that touch doesn\'t press anything</small></span>' + opt("stDim", [0, 1, 2, 5, 10, 30], D.dim_after || 0, "min") + '</div>' +
+        '<div class="sRow"><span class="si">&#128274;</span><span class="sn">Lock the touchpad<small>After this long without a touch - stops phantom touches moving the mouse</small></span><select id="stTpLock" class="sSel">' +
+          [[0, "Never"], [30, "30 s"], [60, "1 min"], [120, "2 min"], [300, "5 min"]].map(function (o) { return '<option value="' + o[0] + '"' + ((D.tp_lock == null ? 60 : D.tp_lock) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join("") + '</select></div>' +
+        '<div class="sRow' + (D.tp_pinch !== false ? '' : ' off') + '"><span class="si">&#129295;</span><span class="sn">Pinch to zoom on the touchpad<small>Two-finger pinch zooms on the laptop (Ctrl + scroll)</small></span><button type="button" class="sw' + (D.tp_pinch !== false ? ' on' : '') + '" id="stTpPinch" aria-label="Pinch to zoom"></button></div>' +
         '<div class="sRow' + (D.auto_game !== false ? '' : ' off') + '"><span class="si">\uD83C\uDFAE</span><span class="sn">Show Game mode when a game starts<small>5 s countdown with Stay - goes back to where you were when you quit</small></span><button type="button" class="sw' + (D.auto_game !== false ? ' on' : '') + '" id="stAutoGame" aria-label="Show Game mode when a game starts"></button></div>' +
         '<div class="sNote">Times are counted from your last touch. On an LCD screen (most budget phones) dimming mostly cuts glare - it saves only a little battery.</div>';
     } else if (stCur === "today") {
@@ -2462,6 +2497,7 @@
     if (e.target.id === "stBattHi") { D.batt_high = parseInt(e.target.value, 10) || 0; stMark(); }
     if (e.target.id === "stBattLo") { D.batt_low = parseInt(e.target.value, 10) || 0; stMark(); }
     if (e.target.id === "stFxFrom") { D.fx_from = e.target.value; stMark(); }
+    if (e.target.id === "stTpLock") { D.tp_lock = parseInt(e.target.value, 10) || 0; stMark(); }
     if (e.target.id === "stFxTo") { D.fx_to = e.target.value; stMark(); }
   });
   $("stBody").addEventListener("click", function (e) {
@@ -2503,6 +2539,7 @@
       return;
     }
     if (x.id === "stRelRef") { post("/api/releases/refresh", {}); toast("Checking Trakt\u2026"); return; }
+    if (x.id === "stTpPinch") { D.tp_pinch = D.tp_pinch === false; stMark(); stRender(); return; }
     if (x.id === "stAutoGame") { D.auto_game = D.auto_game === false; stMark(); stRender(); return; }
     if (x.id === "stResetL") { ["pages", "hidden_pages", "tools", "hidden_tools", "hidden_cards", "hidden_games"].forEach(function (k) { D[k] = setCopy(SET_DEFAULT[k]); }); stMark(); toast("Layout reset - tap Save to keep it"); return; }
     if (x.id === "stResetA") { D = setCopy(SET_DEFAULT); stMark(); toast("Everything reset - tap Save to keep it"); return; }

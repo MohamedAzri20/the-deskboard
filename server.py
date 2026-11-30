@@ -1509,9 +1509,10 @@ SETTINGS_DEFAULT = {"pages": list(PAGE_IDS), "hidden_pages": [], "tools": list(T
                     "hidden_cards": [], "hidden_games": [], "weather": None, "units": "c", "look": "glass",
                     "reduce_motion": False, "clock2": "", "idle_home": 0, "dim_after": 0,
                     "auto_game": True, "batt_high": 0, "batt_low": 0, "accent": "blue", "fx_from": "", "fx_to": "",
-                    "sites": [], "allow": {k: False for k in ALLOW_IDS}}
+                    "sites": [], "tp_lock": 60, "tp_pinch": True, "allow": {k: False for k in ALLOW_IDS}}
 BATT_HIGH_CHOICES = (0, 80, 85, 90, 95)  # "unplug the charger" reminder at this % (0 = off)
 BATT_LOW_CHOICES = (0, 10, 15, 20, 25, 30)  # "plug in" warning at this % (0 = off)
+TP_LOCK_CHOICES = (0, 30, 60, 120, 300)  # seconds without touching before the touchpad locks (0 = never)
 IDLE_CHOICES = (0, 1, 2, 5, 10)        # minutes without a touch before going back to the first page (0 = never)
 DIM_CHOICES = (0, 1, 2, 5, 10, 30)     # minutes without a touch before the screen dims (0 = never)
 
@@ -1580,6 +1581,8 @@ def clean_settings(raw):
             "fx_from": raw.get("fx_from") if raw.get("fx_from") in FX_CODES else "",
             "fx_to": raw.get("fx_to") if raw.get("fx_to") in FX_CODES else "",
             "sites": _clean_sites(raw.get("sites")),
+            "tp_lock": raw["tp_lock"] if type(raw.get("tp_lock")) is int and raw["tp_lock"] in TP_LOCK_CHOICES else d["tp_lock"],
+            "tp_pinch": raw.get("tp_pinch") is not False,
             "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
 
 
@@ -2945,10 +2948,28 @@ _last_click = {"t": 0.0}
 _blocked_note = {"t": 0.0}
 
 
+INPUT_COUNT = collections.Counter()  # what the phone sent this minute (logged once a minute, only if anything came)
+INPUT_NAMES = {"move": "moves", "click": "clicks", "down": "presses", "scroll": "scrolls", "zoom": "zooms",
+               "text": "typing", "key": "keys", "steer": "steering", "pedal": "pedals"}
+
+
+async def input_log_loop():
+    """So 'the laptop zoomed by itself' can be checked: did the phone send it or not?"""
+    while True:
+        await asyncio.sleep(60)
+        if INPUT_COUNT:
+            parts = [f"{n} {INPUT_NAMES.get(k, k)}" for k, n in INPUT_COUNT.most_common() if k != "steer"]
+            if INPUT_COUNT.get("steer"):
+                parts.append("steering")
+            log(f"[input] last minute from the phone: {', '.join(parts)}")
+            INPUT_COUNT.clear()
+
+
 def handle_input(msg):
     t = msg.get("t")
     if t == "k":
         return  # keep-awake tick from the phone (stops Android's Wi-Fi power saving adding lag) - nothing to do
+    INPUT_COUNT[str(t)[:10]] += 1
     if screen_is_off():
         # never wake the laptop from the phone by accident; let go of anything held, ignore the rest
         if t == "steer":
@@ -4008,7 +4029,7 @@ async def start_background(app):
     start_display_watch()
     if steer_keys()["mode"] == "pad":
         pad_get()  # controller mode was on last time: plug the virtual controller back in
-    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
+    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
 
 
 async def stop_background(app):
