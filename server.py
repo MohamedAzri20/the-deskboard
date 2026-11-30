@@ -995,7 +995,6 @@ MIC = {"want_muted": None, "count": 0}  # what you last chose on the phone; a mi
 
 def _mic_endpoints():
     """IAudioEndpointVolume for every ACTIVE recording device (built-in mic, headset, webcam...)."""
-    from ctypes import POINTER, cast
     import comtypes
     from comtypes import CLSCTX_ALL
     try:
@@ -1010,7 +1009,9 @@ def _mic_endpoints():
     for i in range(coll.GetCount()):
         try:
             dev = coll.Item(i)
-            eps.append(cast(dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None), POINTER(IAudioEndpointVolume)))
+            # QueryInterface (not ctypes.cast): cast made a second wrapper around the same handle without
+            # telling Windows, so both wrappers released it -> "access violation reading 0xFFFF..." spam.
+            eps.append(dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume))
         except Exception:
             pass
     return eps
