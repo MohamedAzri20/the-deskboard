@@ -14,11 +14,12 @@ live stats, music, notifications, laptop controls, a touchpad and a tilt steerin
 | Page | What's on it |
 | --- | --- |
 | **Home** | Clock, date, weather, optional second clock, CPU / GPU / RAM / battery / network chips, music with album art, Windows notifications (clear one or all). While a game runs, the notifications card turns into **Game mode** (session time, CPU / GPU load and temps, RAM, ping), and the phone offers to switch to it (5 s countdown with Stay, back to where you were when you quit). |
-| **Today** | Calendar with leave days and reminders (they pop up on the phone at their time), to-do list, next episodes of the shows you follow (Trakt), a daily currency rate, up/down status for your websites, and optional Sri Lanka / US public holidays (pink / blue). |
+| **Today** | Calendar with leave days and reminders (they pop up on the phone at their time), to-do list, upcoming episodes of every show you watch or have on your Trakt watchlist (posters, tap for details), a daily currency rate, up/down status for your websites, and optional Sri Lanka / US public holidays (pink / blue). |
 | **Controls** | Volume, brightness, volume per app (like Windows' mixer), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
 | **Touchpad** | Touchpad and keyboard for the laptop. |
 | **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch, Settings. |
 
+![Today](docs/today.jpg)
 ![Controls](docs/controls.jpg)
 ![Tools](docs/tools.jpg)
 

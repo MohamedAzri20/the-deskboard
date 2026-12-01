@@ -2039,8 +2039,33 @@ async def _trakt_get(http, path, cid, params=None):
         return await resp.json(content_type=None)
 
 
+TRAKT_DAYS = 30
+POSTERS = {}  # trakt show id -> poster URL Trakt gave us (the phone may only ask for these, so it's not an open proxy)
+POSTER_DIR = HERE / "posters"
+
+
+async def _trakt_pages(http, path, cid, params):
+    """Every page of a paginated Trakt list (watchlist has 250 per page)."""
+    out, page = [], 1
+    while page <= 20:
+        chunk = await _trakt_get(http, path, cid, dict(params, limit=250, page=page)) or []
+        out += chunk
+        if len(chunk) < 250:
+            break
+        page += 1
+    return out
+
+
+def _clean_text(t, n):
+    t = re.sub(r"\s+", " ", str(t or "")).strip()
+    return t if len(t) <= n else t[:n - 1].rsplit(" ", 1)[0] + "\u2026"
+
+
 async def trakt_loop():
-    async with ClientSession(timeout=ClientTimeout(total=15)) as http:
+    """Upcoming episodes of every show you watch or have on your watchlist.
+    One Trakt calendar call covers every show airing in the next 30 days; we keep the ones that are yours.
+    That's about 7 calls per refresh however long your watchlist is (it used to be one call per show)."""
+    async with ClientSession(timeout=ClientTimeout(total=40)) as http:
         while True:
             user, cid = trakt_cfg()
             if not user or not cid:
@@ -2051,30 +2076,43 @@ async def trakt_loop():
                     # The API wants the profile "slug" (mohamed-azri-x), not the username (mohamed_azri_x):
                     # with the username it quietly returns empty lists.
                     u = urllib.parse.quote(re.sub(r"[^a-z0-9]+", "-", user.lower()).strip("-"))
-                    watched = await _trakt_get(http, f"/users/{u}/watched/shows", cid, {"extended": "noseasons", "limit": 100}) or []
-                    watch = await _trakt_get(http, f"/users/{u}/watchlist/shows", cid, {"limit": 50}) or []
-                    recent_cut = time.time() - 200 * 86400  # shows you watched in the last ~6 months, plus your watchlist
-                    shows = {}
-                    for w in sorted(watched, key=lambda w: w.get("last_watched_at") or "", reverse=True):
-                        try:
-                            seen = time.mktime(time.strptime(w["last_watched_at"][:19], "%Y-%m-%dT%H:%M:%S"))
-                        except Exception:
-                            seen = 0
-                        if seen >= recent_cut:
-                            shows[w["show"]["ids"]["trakt"]] = w["show"]
+                    watched = await _trakt_pages(http, f"/users/{u}/watched/shows", cid, {"extended": "noseasons"})
+                    watch = await _trakt_pages(http, f"/users/{u}/watchlist/shows", cid, {})
+                    recent_cut = time.time() - 200 * 86400  # "watching" = watched something in the last ~6 months
+                    mine = {}
                     for w in watch:
-                        shows.setdefault(w["show"]["ids"]["trakt"], w["show"])
-                    items = []
-                    for sid, show in list(shows.items())[:40]:
-                        ep = await _trakt_get(http, f"/shows/{sid}/next_episode", cid, {"extended": "full"})
-                        if ep and ep.get("first_aired"):
-                            at = calendar_utc(ep["first_aired"])
-                            if at and at - time.time() < 30 * 86400:
-                                items.append({"show": show["title"], "s": ep.get("season"), "e": ep.get("number"),
-                                              "title": ep.get("title") or "", "at": at})
-                        await asyncio.sleep(0.3)  # be gentle with Trakt
-                    items.sort(key=lambda i: i["at"])
-                    state["releases"] = {"ok": True, "items": items[:12], "shows": len(shows), "at": time.time()}
+                        mine[w["show"]["ids"]["trakt"]] = "watchlist"
+                    for w in watched:
+                        seen = calendar_utc(w.get("last_watched_at") or "") or 0
+                        if seen >= recent_cut:
+                            mine[w["show"]["ids"]["trakt"]] = "watching"
+                        else:
+                            mine.setdefault(w["show"]["ids"]["trakt"], "watched")
+                    start = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))  # include today's in every time zone
+                    cal = await _trakt_get(http, f"/calendars/all/shows/{start}/{TRAKT_DAYS + 1}", cid,
+                                           {"extended": "full,images"}) or []
+                    items, now = [], time.time()
+                    for c in cal:
+                        show, ep = c.get("show") or {}, c.get("episode") or {}
+                        sid = (show.get("ids") or {}).get("trakt")
+                        kind = mine.get(sid)
+                        at = calendar_utc(c.get("first_aired") or "")
+                        if not kind or kind == "watched" or not at or at < now - 86400 or at > now + TRAKT_DAYS * 86400:
+                            continue  # "watched" = finished long ago; only shows you're on or plan to watch
+                        poster = ((show.get("images") or {}).get("poster") or [None])[0]
+                        if poster:
+                            POSTERS[sid] = "https://" + poster.split("://", 1)[-1]
+                        title = ep.get("title") or ""
+                        if re.fullmatch(r"Episode \d+", title):
+                            title = ""  # placeholder title - not worth showing
+                        items.append({"id": sid, "show": _clean_text(show.get("title"), 80), "s": ep.get("season"),
+                                      "e": ep.get("number"), "title": _clean_text(title, 90), "at": at, "kind": kind,
+                                      "poster": bool(poster), "net": _clean_text(show.get("network"), 30),
+                                      "about": _clean_text(ep.get("overview") or show.get("overview"), 420),
+                                      "ep_about": bool(ep.get("overview")), "slug": (show.get("ids") or {}).get("slug") or ""})
+                    items.sort(key=lambda i: (i["at"], i["kind"] != "watching", i["show"]))
+                    state["releases"] = {"ok": True, "items": items[:60], "total": len(items),
+                                         "shows": len([k for k in mine.values() if k != "watched"]), "at": time.time()}
                     wait = 3 * 3600
                 except PermissionError:
                     state["releases"] = {"ok": False, "error": "Trakt said no - is your profile public and the Client ID right?"}
@@ -2091,6 +2129,35 @@ async def trakt_loop():
             except asyncio.TimeoutError:
                 pass
             TRAKT_WAKE.clear()
+
+
+async def api_poster(request):
+    """Show posters for the Releases card, fetched once from Trakt and kept in the posters folder."""
+    try:
+        sid = int(request.match_info["sid"])
+    except ValueError:
+        raise web.HTTPNotFound()
+    path = POSTER_DIR / f"{sid}.img"
+    if not path.exists():
+        url = POSTERS.get(sid)
+        if not url or not url.startswith("https://media.trakt.tv/"):
+            raise web.HTTPNotFound()
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=15)) as http:
+                async with http.get(url, headers={"User-Agent": "the-deskboard"}) as resp:
+                    resp.raise_for_status()
+                    data = await resp.read()
+            if len(data) > 2_000_000:
+                raise ValueError("too big")
+            POSTER_DIR.mkdir(exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        except Exception:
+            raise web.HTTPNotFound()
+    head = path.read_bytes()[:12]
+    ctype = "image/webp" if head[8:12] == b"WEBP" else "image/png" if head[:4] == b"\x89PNG" else "image/jpeg"
+    return web.FileResponse(path, headers={"Content-Type": ctype, "Cache-Control": "private, max-age=2592000"})
 
 
 def calendar_utc(iso):
@@ -4183,6 +4250,7 @@ def main():
     app.router.add_post("/api/todo", api_todo)
     app.router.add_get("/api/github/sites", api_github_sites)
     app.router.add_post("/api/releases/refresh", api_releases_refresh)
+    app.router.add_get("/api/poster/{sid}", api_poster)
     app.router.add_get("/trakt", trakt_page)
     app.router.add_post("/trakt/setup", trakt_setup)
     app.router.add_post("/api/power/{name}", api_power)
