@@ -2048,7 +2048,9 @@ async def trakt_loop():
                 wait = 3600
             else:
                 try:
-                    u = urllib.parse.quote(user)
+                    # The API wants the profile "slug" (mohamed-azri-x), not the username (mohamed_azri_x):
+                    # with the username it quietly returns empty lists.
+                    u = urllib.parse.quote(re.sub(r"[^a-z0-9]+", "-", user.lower()).strip("-"))
                     watched = await _trakt_get(http, f"/users/{u}/watched/shows", cid, {"extended": "noseasons", "limit": 100}) or []
                     watch = await _trakt_get(http, f"/users/{u}/watchlist/shows", cid, {"limit": 50}) or []
                     recent_cut = time.time() - 200 * 86400  # shows you watched in the last ~6 months, plus your watchlist
