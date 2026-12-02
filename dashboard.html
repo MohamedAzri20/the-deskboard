@@ -431,10 +431,10 @@
   #timesUp { z-index: 48; background: rgba(122,168,255,.18); animation: pulse 1s ease-in-out infinite alternate; }
   #timesUp b { display: block; font-size: 30px; margin-top: 6px; }
   @keyframes pulse { from { background: rgba(122,168,255,.12); } to { background: rgba(122,168,255,.35); } }
-  .tBody { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  .tBody { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 0; }
   #tPhase { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); font-weight: 700; min-height: 15px; }
   #tPhase.focus { color: var(--hot); } #tPhase.break { color: var(--ok); }
-  #tTime { font-size: 72px; font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  #tTime { font-size: clamp(44px, 15vh, 64px); font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
   .tRow { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: 100%; }
   .tRow .btn { height: 38px; padding: 0 14px; }
   .tRow .tMain { min-width: 120px; background: color-mix(in srgb, var(--accent) 22%, var(--card2)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -548,6 +548,7 @@
   #mixSheet { position: fixed; inset: 0; z-index: 46; background: rgba(7,8,12,.85); display: none; align-items: center; justify-content: center; padding: 16px; }
   #mixSheet.show { display: flex; animation: fade .2s ease; }
   #mixList { overflow-y: auto; max-height: 230px; }
+  .mxRow.master { border-color: color-mix(in srgb, var(--accent) 45%, transparent); margin-bottom: 10px; }
   .mxRow { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); background: var(--card2); border-radius: 12px; margin-top: 6px; }
   .mxRow .mn { width: 30%; min-width: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mxRow .mn i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #3dd68c; margin-right: 6px; vertical-align: 1px; }
@@ -695,6 +696,21 @@
   #histSheet.show { display: flex; animation: fade .2s ease; }
   #histSheet .sheet { width: min(900px, 100%); background: #12141e; }
   #daySheet .sheet, #mixSheet .sheet { background: #12141e; }
+  .tFocus { display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 12px; flex: none; border: 1px solid var(--line); border-radius: 12px; background: var(--card2); align-self: stretch; }
+  .tFocus .tfTx { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; }
+  .tFocus .btn { height: 32px; padding: 0 12px; font-size: 12.5px; }
+  .tFocus .tfTx small { display: block; font-size: 11.5px; font-weight: 400; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tFocus.live { border-color: rgba(143,211,255,.45); }
+  .tFocus.live .tfTx small { color: #8fd3ff; }
+  #focusSheet { position: fixed; inset: 0; z-index: 46; background: rgba(7,8,12,.85); display: none; align-items: center; justify-content: center; padding: 16px; }
+  #focusSheet.show { display: flex; animation: fade .2s ease; }
+  #focusSheet .sheet { background: #12141e; width: min(620px, 100%); }
+  #fcList { overflow-y: auto; max-height: 38vh; }
+  .fcRow { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); background: var(--card2); border-radius: 12px; margin-top: 6px; font-size: 13.5px; font-weight: 600; }
+  .fcRow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fcRow span small { color: var(--dim); font-weight: 400; margin-left: 6px; }
+  .nHeld { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; flex: 1; color: var(--dim); font-size: 13px; text-align: center; }
+  .nHeld b { color: #8fd3ff; font-size: 15px; }
   .hsBar { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   #hsChart { position: relative; height: 200px; margin-top: 8px; }
   #hsChart svg { width: 100%; height: 100%; display: block; overflow: visible; }
@@ -973,6 +989,8 @@
           <div class="tRow" id="tPresets"><button type="button" class="btn" data-min="1">1 min</button><button type="button" class="btn" data-min="5">5 min</button><button type="button" class="btn" data-min="10">10 min</button><button type="button" class="btn" data-min="15">15 min</button><button type="button" class="btn" data-min="30">30 min</button><button type="button" class="btn" data-add="1">+1 min</button></div>
           <div class="tRow"><button type="button" class="btn tMain" id="tStart">Start</button><button type="button" class="btn" id="tLap">Lap</button><button type="button" class="btn" id="tReset">Reset</button></div>
           <div id="tLaps"></div>
+          <div class="tFocus" id="tFocus"><span class="tfTx">&#128277; Focus mode<small id="tfSub">Mute apps while the timer runs</small></span>
+            <button type="button" class="btn" id="tfPick">Choose apps</button><button type="button" class="sw" id="tfSw" aria-label="Focus mode"></button></div>
         </div>
       </div>
       <div class="toolView steer" id="steerView">
@@ -1097,6 +1115,16 @@
       <div id="hsChart"><svg id="hsSvg" aria-label="History chart"></svg><div id="hsTip"></div></div>
       <div id="hsLegend"></div>
       <div id="hsNow">Touch the chart to see exact values. Kept on the laptop for 2 hours (resets when it restarts).</div>
+    </div>
+  </div>
+  <div id="focusSheet">
+    <div class="sheet">
+      <div class="sheetHead"><h3>Focus mode</h3><button type="button" class="sheetX" id="fcClose" aria-label="Close">&times;</button></div>
+      <div class="sNote" style="margin-top:4px">While the Timer, a Pomodoro focus round or the Stopwatch runs, these apps are muted on the laptop. They're unmuted when it stops - unless you'd muted them yourself.</div>
+      <div id="fcList"></div>
+      <div class="fcRow"><span>Hold laptop notifications<small>shown again when focus ends</small></span><button type="button" class="sw" id="fcNotif" aria-label="Hold notifications"></button></div>
+      <div class="sNote" id="fcNote">Apps show up here while they have sound open on the laptop - play something in an app once to add it.</div>
+      <button type="button" class="btn tMain" id="fcSave" style="margin-top:10px;align-self:flex-end">Save</button>
     </div>
   </div>
   <div id="mixSheet">
@@ -1798,6 +1826,7 @@
     var running = T.running && !document.body.classList.contains("timerOpen");
     document.body.classList.toggle("timing", running);
     if (running) $("timerChipT").textContent = m === "watch" ? fmt(tElapsed()) : fmt(tLeft());
+    if (typeof SET !== "undefined" && SET) focusSync();
   }
   function tSetMode(m) {
     if (T.mode === m) return;
@@ -1827,6 +1856,82 @@
   });
   $("tLap").addEventListener("click", function () { flash(this); if (T.mode === "watch" && tElapsed()) { T.laps.push(tElapsed()); tSave(); tRender(); } });
   $("timerChip").addEventListener("click", function () { goPage("tools"); openTool("timer"); });
+
+  // ---------- Focus mode: the laptop mutes your picked apps while the timer runs (server undoes it when it ends)
+  var focusLive = { active: false, until: 0 }, focusSent = null, fcPick = null, fcNotif = true;
+  function focusWanted() {
+    if (!SET || !SET.focus_on || !T.running) return 0;
+    if (T.mode === "pomo" && T.phase !== "focus") return 0;
+    return T.mode === "watch" ? Date.now() + 12 * 3600000 : T.endAt;   // until when (ms)
+  }
+  var focusRetryAt = 0;
+  function focusSync() {
+    var until = focusWanted(), want = until > Date.now(), sig;
+    if (want) sig = "on:" + (T.mode === "watch" ? "watch" : Math.round(until / 1000));
+    else if (!focusLive.active) { focusSent = "off"; return; }   // nothing to undo
+    else sig = "off";
+    if (sig === focusSent || Date.now() < focusRetryAt) return;
+    focusSent = sig;
+    post("/api/focus", want ? { on: true, until: until / 1000 } : { on: false })
+      .then(function (j) { if (j && j.ok) { focusLive = j.focus; focusPaint(); notifSig = ""; } else { focusSent = null; focusRetryAt = Date.now() + 5000; } })
+      .catch(function () { focusSent = null; focusRetryAt = Date.now() + 5000; });
+  }
+  function focusPaint() {
+    if (!SET) return;
+    var apps = (SET.focus_apps || []).map(mixLabel);
+    $("tfSw").classList.toggle("on", !!SET.focus_on);
+    $("tFocus").classList.toggle("live", !!focusLive.active);
+    $("tfSub").textContent = focusLive.active ? "On - " + (focusLive.muted && focusLive.muted.length ? "muted " + focusLive.muted.map(mixLabel).join(", ") : "nothing playing to mute yet")
+      : !apps.length ? "Choose which apps to mute while the timer runs"
+      : "Mutes " + apps.join(", ") + (SET.focus_notifs !== false ? " · holds notifications" : "");
+  }
+  function mixLabel(id) { return id === "_system" ? "Windows alert sounds" : (fcNames[id] || (focusLive.names && focusLive.names[id]) || id.replace(/\.exe$/, "").replace(/^./, function (c) { return c.toUpperCase(); })); }
+  var fcNames = {};
+  function focusSave(patch, done) {
+    post("/api/settings", patch).then(function (j) {
+      if (j && j.ok) { applySettings(j.settings); focusPaint(); focusSent = null; focusSync(); done && done(); }
+      else toast(j && j.error ? j.error : "Couldn't save on the laptop");
+    }).catch(function () { toast("Couldn't reach the laptop"); });
+  }
+  $("tfSw").addEventListener("click", function () {
+    if (!SET.focus_on && !(SET.focus_apps || []).length && SET.focus_notifs === false) { fcOpen(); return; }
+    focusSave({ focus_on: !SET.focus_on });
+  });
+  function fcRender(apps) {
+    var box = $("fcList"); box.textContent = "";
+    var ids = apps.map(function (a) { fcNames[a.id] = a.name; return a.id; });
+    fcPick.forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });   // picked before, not playing now
+    ids.filter(function (id) { return id !== "_system" && id !== "_master"; }).forEach(function (id) {
+      var r = document.createElement("div"); r.className = "fcRow";
+      var on = fcPick.indexOf(id) >= 0, a = apps.filter(function (x) { return x.id === id; })[0];
+      r.innerHTML = '<span></span><button type="button" class="sw' + (on ? ' on' : '') + '"></button>';
+      r.querySelector("span").textContent = mixLabel(id);
+      if (!a) { var sm = document.createElement("small"); sm.textContent = "not playing now"; r.querySelector("span").appendChild(sm); }
+      r.querySelector("button").addEventListener("click", function () {
+        var i = fcPick.indexOf(id); if (i >= 0) fcPick.splice(i, 1); else fcPick.push(id);
+        this.classList.toggle("on", i < 0);
+      });
+      box.appendChild(r);
+    });
+    if (!ids.length) box.innerHTML = '<div class="tdEmpty">No apps have sound open on the laptop right now.</div>';
+  }
+  function fcOpen() {
+    fcPick = (SET.focus_apps || []).slice(); fcNotif = SET.focus_notifs !== false;
+    $("fcNotif").classList.toggle("on", fcNotif);
+    fcRender([]); $("focusSheet").classList.add("show");
+    fetch(api("/api/mixer"), { headers: { "X-Key": key }, cache: "no-store" }).then(function (r) { return r.json(); })
+      .then(function (j) { if (j.ok) fcRender(j.apps); else $("fcNote").textContent = j.error || "Couldn't read the apps"; })
+      .catch(function () { $("fcNote").textContent = "Couldn't reach the laptop."; });
+  }
+  $("tfPick").addEventListener("click", function () { flash(this); fcOpen(); });
+  $("fcNotif").addEventListener("click", function () { fcNotif = !fcNotif; this.classList.toggle("on", fcNotif); });
+  $("fcSave").addEventListener("click", function () {
+    flash(this);
+    focusSave({ focus_apps: fcPick, focus_notifs: fcNotif, focus_on: true }, function () { $("focusSheet").classList.remove("show"); toast("Focus mode saved"); });
+  });
+  $("fcClose").addEventListener("click", function () { $("focusSheet").classList.remove("show"); });
+  $("focusSheet").addEventListener("click", function (e) { if (e.target === this) this.classList.remove("show"); });
+  function focusHolding() { return !!(focusLive.active && SET && SET.focus_notifs !== false); }
   setInterval(function () {
     if (T.running && T.mode !== "watch" && T.endAt - Date.now() <= 0) tDone();
     tRender();
@@ -2003,8 +2108,14 @@
   function appColor(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0; return PALETTE[Math.abs(h) % PALETTE.length]; }
   var notifSig = "";
   function renderNotifs(items, status) {
-    var sig = status + "|" + items.map(function (n) { return n.id + ":" + ago(n.time); }).join(",");
+    var hold = focusHolding();
+    var sig = (hold ? "hold" + items.length : status) + "|" + items.map(function (n) { return n.id + ":" + ago(n.time); }).join(",");
     if (sig === notifSig) return; notifSig = sig;
+    if (hold) {
+      $("nCount").textContent = items.length; $("notifs").classList.remove("has");
+      $("nList").innerHTML = '<div class="nHeld"><b>&#128277; Focus mode</b>' + (items.length ? items.length + " notification" + (items.length > 1 ? "s" : "") + " waiting" : "Nothing new yet") + '<span>Shown again when focus ends</span></div>';
+      return;
+    }
     $("nCount").textContent = items.length; $("notifs").classList.toggle("has", items.length > 0);
     var list = $("nList"); list.textContent = "";
     if (status && status !== "ok" && status !== "starting") { var m = document.createElement("div"); m.className = "empty"; m.textContent = "Notifications: " + status; list.appendChild(m); return; }
@@ -2304,7 +2415,7 @@
   function renderIsland(s) {
     if (s) islandLast = s; s = islandLast; if (!s) return;
     var now = Date.now(), list = s.notifications || [], top = list[0], key = top ? top.id + ":" + top.time : "";
-    if (lastNotifKey !== null && key && key !== lastNotifKey) { msgShow = top; msgUntil = now + 6000; }
+    if (lastNotifKey !== null && key && key !== lastNotifKey && !focusHolding()) { msgShow = top; msgUntil = now + 6000; }
     lastNotifKey = key;
     var cur = s.playing && s.playing.cur, m = s.media, kind = null, icon = "", text = "", val = "", art = "";
     if (msgShow && now < msgUntil) { kind = "msg"; icon = (msgShow.app || "?").charAt(0).toUpperCase(); text = (msgShow.app || "App") + " \u00B7 " + (msgShow.title || ""); islandTap = 0; }
@@ -2366,7 +2477,7 @@
   // ---------- Settings (saved on the laptop in settings.json; a copy is cached on the phone so the layout shows instantly)
   var SET_DEFAULT = { pages: ["home", "today", "ctl", "tp", "tools"], hidden_pages: [], tools: ["steer", "procs", "net", "play", "gh", "peek", "timer"],
     hidden_tools: [], hidden_cards: [], hidden_games: [], weather: null, units: "c", look: "glass", reduce_motion: false, clock2: "", idle_home: 0, dim_after: 0, auto_game: true, batt_high: 0, batt_low: 0,
-    accent: "blue", fx_from: "", fx_to: "", sites: [], tp_lock: 60, tp_pinch: true, hol_lk: false, hol_us: false,
+    accent: "blue", fx_from: "", fx_to: "", sites: [], tp_lock: 60, tp_pinch: true, hol_lk: false, hol_us: false, focus_on: false, focus_apps: [], focus_notifs: true,
     allow: { peek: false, power: false, remote: false } };
   function setCopy(o) { return JSON.parse(JSON.stringify(o)); }
   var SET = (function () { try { var c = JSON.parse(sget("dd_set")); if (c && c.pages && c.allow) return c; } catch (e) {} return setCopy(SET_DEFAULT); })();
@@ -3052,6 +3163,7 @@
     $("music").classList.toggle("sp-on", !!spOn);
     if (spOn && Date.now() > spHoldUntil) paintSpotify(spState);
 
+    if (s.focus) { var fsg = JSON.stringify(s.focus); if (fsg !== focusLive._sig) { focusLive = s.focus; focusLive._sig = fsg; focusPaint(); notifSig = ""; } }
     renderNotifs(s.notifications || [], st.notifications);
 
     // controls page
@@ -3158,7 +3270,7 @@
   // ---------- volume per app (Controls > Sound > Apps)
   var mixTimer = null, mixHold = {}, mixSend = {};
   function mixRow(a) {
-    var r = document.createElement("div"); r.className = "mxRow" + (a.muted ? " muted" : ""); r.dataset.id = a.id;
+    var r = document.createElement("div"); r.className = "mxRow" + (a.muted ? " muted" : "") + (a.master ? " master" : ""); r.dataset.id = a.id;
     r.innerHTML = '<span class="mn"><i></i><span></span></span><input type="range" min="0" max="100" step="1"><b></b><button type="button" class="mxMute" aria-label="Mute"></button>';
     r.querySelector(".mn span").textContent = a.name;
     var sl = r.querySelector("input");

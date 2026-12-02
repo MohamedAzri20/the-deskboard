@@ -31,3 +31,4 @@ _to_delete/
 __pycache__/
 *.pyc
 posters/
+focus.json

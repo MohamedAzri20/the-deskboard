@@ -940,16 +940,25 @@ def mixer_list():
             level, muted, active = round(vol.GetMasterVolume() * 100), bool(vol.GetMute()), sess.State == 1
         except Exception:
             continue
-        a = apps.setdefault(key, {"id": key, "name": _app_label(proc.name()) if proc else "System sounds",
+        a = apps.setdefault(key, {"id": key, "name": _app_label(proc.name()) if proc else "Windows alert sounds",
                                   "vol": 0, "muted": True, "active": False})
         a["vol"] = max(a["vol"], level)
         a["muted"] = a["muted"] and muted
         a["active"] = a["active"] or active
-    return sorted(apps.values(), key=lambda a: (not a["active"], a["id"] == "_system", a["name"].lower()))
+    out = sorted(apps.values(), key=lambda a: (not a["active"], a["id"] == "_system", a["name"].lower()))
+    # First row = the laptop's main volume (everything). "Windows alert sounds" is only beeps and dings.
+    master = read_volume()
+    if master:
+        out.insert(0, {"id": "_master", "name": "Laptop volume", "vol": master["level"],
+                       "muted": master["muted"], "active": True, "master": True})
+    return out
 
 
 @on_audio_thread
 def mixer_set(app_id, level=None, muted=None):
+    if app_id == "_master":
+        set_volume(level, muted)
+        return 1
     hit = 0
     for key, _proc, sess in _mixer_sessions():
         if key != app_id:
@@ -988,6 +997,105 @@ async def api_mixer(request):
     except Exception as exc:
         log(f"[mixer] couldn't change {app_id}: {exc}")
         return web.json_response({"ok": False, "error": "Couldn't change that app"}, status=500)
+
+
+# ---- Focus mode: while the phone's timer runs, mute the apps you picked (Discord, WhatsApp...) and put them back after.
+# Only apps WE muted get unmuted again - an app you'd already muted yourself stays muted.
+# Saved to focus.json so a crash or restart mid-focus still un-mutes them next start.
+FOCUS_FILE = HERE / "focus.json"
+FOCUS = {"active": False, "until": 0.0, "muted": []}
+
+
+def _focus_save():
+    _write_json(FOCUS_FILE, FOCUS)
+    ids = set(SETTINGS["focus_apps"]) | set(FOCUS["muted"])
+    state["focus"] = {"active": FOCUS["active"], "until": FOCUS["until"], "muted": list(FOCUS["muted"]),
+                      "names": {i: "Windows alert sounds" if i == "_system" else _app_label(i) for i in ids}}
+
+
+@on_audio_thread
+def _focus_mute(apps):
+    """Mute every sound session of these apps that isn't muted yet; returns the app ids we muted."""
+    done = set()
+    for key, _proc, sess in _mixer_sessions():
+        if key not in apps:
+            continue
+        try:
+            vol = sess.SimpleAudioVolume
+            if not vol.GetMute():
+                vol.SetMute(True, None)
+                done.add(key)
+        except Exception:
+            continue
+    return done
+
+
+@on_audio_thread
+def _focus_unmute(apps):
+    for key, _proc, sess in _mixer_sessions():
+        if key in apps:
+            try:
+                sess.SimpleAudioVolume.SetMute(False, None)
+            except Exception:
+                continue
+
+
+async def focus_set(on, until=0.0):
+    if on:
+        FOCUS["active"], FOCUS["until"] = True, min(float(until), time.time() + 12 * 3600)
+        if HAVE_VOLUME:
+            got = await audio_async(_focus_mute, set(SETTINGS["focus_apps"]))
+            FOCUS["muted"] = sorted(set(FOCUS["muted"]) | got)
+    else:
+        was = list(FOCUS["muted"])
+        FOCUS["active"], FOCUS["until"], FOCUS["muted"] = False, 0.0, []
+        if was and HAVE_VOLUME:
+            await audio_async(_focus_unmute, set(was))
+            log(f"[focus] off - unmuted {', '.join(was)}")
+    _focus_save()
+
+
+async def api_focus(request):
+    try:
+        body = await request.json()
+        on, until = body.get("on") is True, float(body.get("until") or 0)
+    except Exception:
+        return web.json_response({"ok": False, "error": "send {on: true/false, until: seconds}"}, status=400)
+    if on and until <= time.time():
+        return web.json_response({"ok": False, "error": "until must be in the future"}, status=400)
+    try:
+        if on and not FOCUS["active"]:
+            log(f"[focus] on until {time.strftime('%H:%M', time.localtime(until))} - muting {', '.join(SETTINGS['focus_apps']) or 'nothing'}")
+        await focus_set(on, until)
+    except Exception as exc:
+        log(f"[focus] couldn't change ({exc.__class__.__name__}: {exc})")
+        return web.json_response({"ok": False, "error": "Couldn't change the app sounds"}, status=500)
+    return web.json_response({"ok": True, "focus": state["focus"]})
+
+
+async def focus_loop():
+    """Ends focus by itself when its time is up (phone off or gone), and mutes picked apps that open sound later."""
+    saved = _read_json(FOCUS_FILE, {})
+    if isinstance(saved, dict):
+        FOCUS["muted"] = [str(m)[:80] for m in saved.get("muted") or [] if isinstance(m, str)][:20]
+        FOCUS["active"] = saved.get("active") is True and float(saved.get("until") or 0) > time.time()
+        FOCUS["until"] = float(saved.get("until") or 0) if FOCUS["active"] else 0.0
+    if not FOCUS["active"] and FOCUS["muted"]:
+        await focus_set(False)  # left over from a crash/restart: put the sound back
+    _focus_save()
+    while True:
+        await asyncio.sleep(10)
+        try:
+            if FOCUS["active"] and time.time() > FOCUS["until"] + 30:
+                log("[focus] time's up - ending focus")
+                await focus_set(False)
+            elif FOCUS["active"] and HAVE_VOLUME and SETTINGS["focus_apps"]:
+                got = await audio_async(_focus_mute, set(SETTINGS["focus_apps"]) - set(FOCUS["muted"]))
+                if got:
+                    FOCUS["muted"] = sorted(set(FOCUS["muted"]) | got)
+                    _focus_save()
+        except Exception as exc:
+            log(f"[focus] check failed ({exc.__class__.__name__}: {exc})")
 
 
 MIC = {"want_muted": None, "count": 0}  # what you last chose on the phone; a mic plugged in later gets the same
@@ -1510,7 +1618,8 @@ SETTINGS_DEFAULT = {"pages": list(PAGE_IDS), "hidden_pages": [], "tools": list(T
                     "hidden_cards": [], "hidden_games": [], "weather": None, "units": "c", "look": "glass",
                     "reduce_motion": False, "clock2": "", "idle_home": 0, "dim_after": 0,
                     "auto_game": True, "batt_high": 0, "batt_low": 0, "accent": "blue", "fx_from": "", "fx_to": "",
-                    "sites": [], "tp_lock": 60, "tp_pinch": True, "hol_lk": False, "hol_us": False, "allow": {k: False for k in ALLOW_IDS}}
+                    "sites": [], "tp_lock": 60, "tp_pinch": True, "hol_lk": False, "hol_us": False,
+                    "focus_on": False, "focus_apps": [], "focus_notifs": True, "allow": {k: False for k in ALLOW_IDS}}
 BATT_HIGH_CHOICES = (0, 80, 85, 90, 95)  # "unplug the charger" reminder at this % (0 = off)
 BATT_LOW_CHOICES = (0, 10, 15, 20, 25, 30)  # "plug in" warning at this % (0 = off)
 TP_LOCK_CHOICES = (0, 30, 60, 120, 300)  # seconds without touching before the touchpad locks (0 = never)
@@ -1585,6 +1694,9 @@ def clean_settings(raw):
             "tp_lock": raw["tp_lock"] if type(raw.get("tp_lock")) is int and raw["tp_lock"] in TP_LOCK_CHOICES else d["tp_lock"],
             "tp_pinch": raw.get("tp_pinch") is not False,
             "hol_lk": raw.get("hol_lk") is True, "hol_us": raw.get("hol_us") is True,  # public holidays on the calendar
+            "focus_on": raw.get("focus_on") is True, "focus_notifs": raw.get("focus_notifs") is not False,
+            "focus_apps": list(dict.fromkeys(a.strip().lower()[:80] for a in raw.get("focus_apps") if isinstance(a, str) and a.strip()))[:20]
+                          if isinstance(raw.get("focus_apps"), list) else [],
             "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
 
 
@@ -1643,6 +1755,7 @@ async def api_settings_save(request):
         TODAY_WAKE.set()
     SETTINGS.clear()
     SETTINGS.update(new)
+    _focus_save()  # app names for the Focus picker
     if weather_changed:
         state["weather"] = None
         WEATHER_WAKE.set()
@@ -4175,7 +4288,7 @@ async def start_background(app):
     start_display_watch()
     if steer_keys()["mode"] == "pad":
         pad_get()  # controller mode was on last time: plug the virtual controller back in
-    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
+    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, focus_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
 
 
 async def stop_background(app):
@@ -4251,6 +4364,7 @@ def main():
     app.router.add_get("/api/github/sites", api_github_sites)
     app.router.add_post("/api/releases/refresh", api_releases_refresh)
     app.router.add_get("/api/poster/{sid}", api_poster)
+    app.router.add_post("/api/focus", api_focus)
     app.router.add_get("/trakt", trakt_page)
     app.router.add_post("/trakt/setup", trakt_setup)
     app.router.add_post("/api/power/{name}", api_power)
