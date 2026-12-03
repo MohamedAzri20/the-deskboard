@@ -32,3 +32,5 @@ __pycache__/
 *.pyc
 posters/
 focus.json
+ViGEmBus_*.exe
+vgamepad-*.tar.gz

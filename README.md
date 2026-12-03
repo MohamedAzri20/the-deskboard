@@ -99,6 +99,18 @@ keeps working when you unplug it. Tip: reserve the phone's address in your route
   OneDrive\DeskBoard backups, or `_backups\data` if OneDrive isn't set up.
 - **Currency and sites**: pick them in Settings › Today. Rates come once a day from
   [ExchangeRate-API](https://www.exchangerate-api.com)'s free endpoint.
+- **Controller mode** (smooth, analog steering for games that support an Xbox controller, like NFS Most
+  Wanted 2012): the phone becomes a virtual Xbox 360 controller - tilt = left stick, GAS = right trigger,
+  BRAKE = left trigger.
+  1. Install the driver **ViGEmBus 1.22.0** from its official page,
+     [github.com/nefarius/ViGEmBus/releases](https://github.com/nefarius/ViGEmBus/releases)
+     (`ViGEmBus_1.22.0_x64_x86_arm64.exe`). The project is retired but this last version is signed and works
+     on Windows 10/11.
+  2. Then `python -m pip install vgamepad`. Do this *after* step 1 - vgamepad would otherwise start its
+     own older driver installer (if it still pops one up, cancel it).
+  3. Restart the laptop, start the dashboard, and on the phone pick Steering wheel › Keys › *Controller*.
+     The log should say `[pad] virtual Xbox controller ready`.
+  4. In the game, switch its controls to Controller (in NFS Most Wanted: Settings › Controls, Page Up/Down).
 - **Remote mode** (use it away from home): install [Tailscale](https://tailscale.com) on the laptop and on
   the phone you carry, sign in with the same account, restart the dashboard, then switch on
   *Settings → Laptop access → Remote mode*. Controls → Remote shows the link.
