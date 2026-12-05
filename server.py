@@ -1582,6 +1582,7 @@ async def game_loop():
         if cur and cur["name"] != name:  # stopped (or switched game)
             log(f"[games] stopped {cur['name']} after {round((now - cur['start']) / 60)} min")
             PLAY["cur"] = cur = None
+            release_all_game_keys()  # its steering setup ends here - let go of anything still held
             _save_play()
         if name and not cur:
             PLAY["cur"] = cur = {"name": name, "idx": idx, "start": now, "pid": _last_pid.get("pid"), "ctime": _last_pid.get("ctime")}
@@ -1589,6 +1590,9 @@ async def game_loop():
             entry = PLAY["totals"].setdefault(name, {"secs": 0, "sessions": 0})
             entry["sessions"] = entry.get("sessions", 0) + 1
             log(f"[games] playing {name}")
+            release_all_game_keys()
+            if steer_for():
+                log(f"[steer] using the saved setup for {name}: {steer_keys()}")
         if cur:
             entry = PLAY["totals"].setdefault(name, {"secs": 0, "sessions": 1})
             entry["secs"] = entry.get("secs", 0) + max(0.0, min(now - (PLAY["tick"] or now), 30))  # cap gaps (sleep)
@@ -2575,6 +2579,7 @@ async def sp_refresh_player():
 async def spotify_loop():
     sp_load()
     last_title = None
+    fails, first_fail = 0, None  # internet down: wait longer each time and log once, not every 12 s
     while True:
         state["spotify"] = {"status": sp_status(), "liked": sp["liked"], "shuffle": sp["shuffle"], "repeat": sp["repeat"]}
         try:
@@ -2585,9 +2590,15 @@ async def spotify_loop():
                 if title != last_title or sp["dirty"] or time.monotonic() - sp["last_player"] > 30:
                     last_title = title
                     await sp_refresh_player()
+            if fails:
+                log(f"[spotify] reachable again (was down for {round((time.monotonic() - first_fail) / 60, 1)} min, {fails} tries)")
+                fails, first_fail = 0, None
         except Exception as exc:
-            log(f"[spotify] {type(exc).__name__}: {exc}")
-            await asyncio.sleep(10)
+            fails += 1
+            if fails == 1:
+                first_fail = time.monotonic()
+                log(f"[spotify] can't reach Spotify ({type(exc).__name__}: {str(exc)[:90]}) - retrying quietly")
+            await asyncio.sleep(min(10 * 2 ** (fails - 1), 300))  # 10 s, 20 s, 40 s ... up to 5 min
         await asyncio.sleep(2)
 
 
@@ -3026,7 +3037,8 @@ def type_text(text):
 
 # ---- steering wheel: tilt value from the phone -> left/right keys (partial turns = tapping the key)
 # Pick the keys on the phone (Steering wheel -> Keys); saved in shortcuts.json "steering". "" = pedal hidden.
-STEER_DEFAULT = {"left": "a", "right": "d", "gas": "up", "brake": "s", "nitro": "space", "respawn": "q", "mode": "keys"}
+STEER_DEFAULT = {"left": "a", "right": "d", "gas": "up", "brake": "s", "nitro": "space", "respawn": "q", "handbrake": "",
+                 "mode": "keys"}
 steer = {"v": 0.0, "t": 0.0, "held": None, "pedals": set()}
 STEER_WAKE = asyncio.Event()  # set when the phone sends steering, so an idle steering loop reacts at once
 
@@ -3034,25 +3046,44 @@ STEER_WAKE = asyncio.Event()  # set when the phone sends steering, so an idle st
 _STEER_CACHE = {"mtime": None, "keys": None}
 
 
+def steer_game():
+    """The game running right now (from the play-time tracker), or None."""
+    cur = PLAY.get("cur")
+    return cur["name"] if cur else None
+
+
 def steer_keys():
-    """Read from shortcuts.json only when it changes (the steering loop asks for this many times a second)."""
+    """Read from shortcuts.json only when it changes (the steering loop asks for this many times a second).
+    Each game can have its own setup ("steering_games"); with no game running, or none saved, the default applies."""
     try:
         mtime = SHORTCUTS_FILE.stat().st_mtime
     except OSError:
         mtime = None
-    if _STEER_CACHE["keys"] is None or mtime != _STEER_CACHE["mtime"]:
+    game = steer_game()
+    if _STEER_CACHE["keys"] is None or mtime != _STEER_CACHE["mtime"] or game != _STEER_CACHE.get("game"):
         try:
-            cfg = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8")).get("steering", {})
+            whole = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8"))
         except Exception:
-            cfg = {}
+            whole = {}
+        cfg = whole.get("steering") if isinstance(whole.get("steering"), dict) else {}
+        games = whole.get("steering_games") if isinstance(whole.get("steering_games"), dict) else {}
+        own = games.get(game) if game and isinstance(games.get(game), dict) else None
         keys = dict(STEER_DEFAULT)
-        keys.update({k: v.strip() for k, v in cfg.items() if k in STEER_DEFAULT and isinstance(v, str)})
-        _STEER_CACHE.update({"mtime": mtime, "keys": keys})
-    return dict(_STEER_CACHE["keys"])  # "" = this pedal isn't used (e.g. Asphalt accelerates by itself, so "gas": "")
+        for src in (cfg, own or {}):
+            keys.update({k: v.strip() for k, v in src.items() if k in STEER_DEFAULT and isinstance(v, str)})
+        _STEER_CACHE.update({"mtime": mtime, "keys": keys, "game": game, "own": bool(own)})
+    return dict(_STEER_CACHE["keys"])
+
+
+def steer_for():
+    """Which setup is in use: the running game's name if it has its own, else "" (the default)."""
+    steer_keys()
+    return _STEER_CACHE.get("game") or "" if _STEER_CACHE.get("own") else ""  # "" = this pedal isn't used (e.g. Asphalt accelerates by itself, so "gas": "")
 
 
 STEER_CHOICES = {"gas": {"", "w", "up", "shift"}, "brake": {"s", "down", "ctrl"}, "nitro": {"space", "shift", "ctrl", "n"},
-                 "left": {"a", "left"}, "right": {"d", "right"}, "respawn": {"q", ""}, "mode": {"keys", "pad"}}
+                 "left": {"a", "left"}, "right": {"d", "right"}, "respawn": {"q", ""}, "mode": {"keys", "pad"},
+                 "handbrake": {"", "space", "ctrl", "shift", "x"}}
 
 
 async def api_steer_keys(request):
@@ -3072,19 +3103,27 @@ async def api_steer_keys(request):
     except Exception:
         return web.json_response({"ok": False, "error": "Couldn't read shortcuts.json"}, status=500)
     release_all_game_keys()  # let go of the old keys before switching
-    cur = cfg.get("steering") if isinstance(cfg.get("steering"), dict) else {}
-    cur.update(new)
-    cfg["steering"] = cur
+    game = steer_game()
+    if game:  # a game is running: this becomes THAT game's setup (starts from what it was using)
+        games = cfg.get("steering_games") if isinstance(cfg.get("steering_games"), dict) else {}
+        cur = dict(steer_keys())
+        cur.update(new)
+        games[game] = cur
+        cfg["steering_games"] = games
+    else:
+        cur = cfg.get("steering") if isinstance(cfg.get("steering"), dict) else {}
+        cur.update(new)
+        cfg["steering"] = cur
     SHORTCUTS_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
-    log(f"[steer] keys now {steer_keys()}")
-    return web.json_response({"ok": True, "steer_keys": steer_keys()})
+    log(f"[steer] {'setup for ' + game if game else 'default setup'} now {steer_keys()}")
+    return web.json_response({"ok": True, "steer_keys": steer_keys(), "steer_for": steer_for(), "steer_game": game or ""})
 
 
 def release_all_game_keys():
     keys = steer_keys()
     if PAD["pad"] is not None:
         pad_release()
-    for name in ("left", "right", "gas", "brake", "nitro", "respawn"):
+    for name in ("left", "right", "gas", "brake", "nitro", "respawn", "handbrake"):
         if not keys[name]:
             continue
         try:
@@ -3097,7 +3136,9 @@ def release_all_game_keys():
 
 # ---- controller mode: a virtual Xbox 360 controller (ViGEmBus driver + the vgamepad package)
 # Analog steering on the left stick, GAS = right trigger, BRAKE = left trigger. Nitro / Respawn stay keyboard keys.
-PAD = {"pad": None, "why": "", "tried": False, "lx": 0.0, "rt": 0.0, "lt": 0.0, "pt": 0.0, "sent": None}
+PAD = {"pad": None, "why": "", "tried": False, "lx": 0.0, "rt": 0.0, "lt": 0.0, "pt": 0.0, "sent": None, "btn": set()}
+# Controller-mode buttons, standard Xbox layout (what racing games expect by default - no in-game remapping needed):
+PAD_BUTTONS = {"nitro": "XUSB_GAMEPAD_A", "handbrake": "XUSB_GAMEPAD_X"}
 
 
 @functools.lru_cache(maxsize=1)
@@ -3145,7 +3186,23 @@ def pad_push(force=False):
         log(f"[pad] update failed: {exc}")
 
 
+def pad_button(name, down):
+    pad = PAD["pad"]
+    if pad is None or name not in PAD_BUTTONS:
+        return
+    try:
+        import vgamepad
+        btn = getattr(vgamepad.XUSB_BUTTON, PAD_BUTTONS[name])
+        (pad.press_button if down else pad.release_button)(button=btn)
+        pad.update()
+        (PAD["btn"].add if down else PAD["btn"].discard)(name)
+    except Exception as exc:
+        log(f"[pad] button {name} failed: {exc}")
+
+
 def pad_release():
+    for name in list(PAD["btn"]):
+        pad_button(name, False)
     PAD.update(lx=0.0, rt=0.0, lt=0.0)
     pad_push(force=True)
 
@@ -3167,8 +3224,10 @@ async def steering_loop():
                 continue
         else:
             await asyncio.sleep(0.01)
-        fresh = time.monotonic() - steer["t"] < 0.5  # phone stopped sending -> straighten up
-        v = steer["v"] if fresh else 0.0
+        # Phone went quiet (it stalls now and then): hold the last turn only 0.15 s, then ease back to straight
+        # by 0.4 s - instead of keeping the car turning for half a second.
+        age = time.monotonic() - steer["t"]
+        v = steer["v"] * max(0.0, min(1.0, (0.4 - age) / 0.25)) if age > 0.15 else steer["v"]
         if PAD["pad"] is not None and steer_keys()["mode"] == "pad":
             if steer["held"]:  # coming from keyboard mode: let go of the steering key
                 try:
@@ -3207,6 +3266,8 @@ _last_click = {"t": 0.0}
 _blocked_note = {"t": 0.0}
 
 
+STEER_STATS = {"max": 0.0, "slow": 0, "phone": 0.0}  # steering message gaps this minute (lag check)
+LINK_NOW = {}  # which link the phone's live connection uses right now ("cable/ADB" or "Wi-Fi link")
 INPUT_COUNT = collections.Counter()  # what the phone sent this minute (logged once a minute, only if anything came)
 INPUT_NAMES = {"move": "moves", "click": "clicks", "down": "presses", "scroll": "scrolls", "zoom": "zooms",
                "text": "typing", "key": "keys", "steer": "steering", "pedal": "pedals"}
@@ -3219,7 +3280,10 @@ async def input_log_loop():
         if INPUT_COUNT:
             parts = [f"{n} {INPUT_NAMES.get(k, k)}" for k, n in INPUT_COUNT.most_common() if k != "steer"]
             if INPUT_COUNT.get("steer"):
-                parts.append("steering")
+                parts.append(f"steering ({INPUT_COUNT['steer']} updates, longest wait {round(STEER_STATS['max'] * 1000)} ms, "
+                             f"{STEER_STATS['slow']} waits over 250 ms, phone's own longest pause "
+                             f"{round(STEER_STATS['phone'] * 1000)} ms, via {LINK_NOW.get('kind', '?')})")
+            STEER_STATS.update(max=0.0, slow=0, phone=0.0)
             log(f"[input] last minute from the phone: {', '.join(parts)}")
             INPUT_COUNT.clear()
 
@@ -3259,8 +3323,17 @@ def handle_input(msg):
     elif t == "zoom":
         zoom(int(msg.get("d", 1)))
     elif t == "steer":
+        now = time.monotonic()
+        gap = now - steer["t"]
+        if gap < 5:  # same drive: how long did we wait for this message? (a long wait = the car kept its last turn)
+            STEER_STATS["max"] = max(STEER_STATS["max"], gap)
+            STEER_STATS["slow"] += gap > 0.25
+        try:  # the phone's own gap since its last send: big here too = the PHONE froze, not the link
+            STEER_STATS["phone"] = max(STEER_STATS["phone"], float(msg.get("g") or 0) / 1000)
+        except (TypeError, ValueError):
+            pass
         steer["v"] = max(-1.0, min(1.0, float(msg.get("v", 0))))
-        steer["t"] = time.monotonic()
+        steer["t"] = now
         STEER_WAKE.set()
     elif t == "pedal":
         name = str(msg.get("k"))
@@ -3270,7 +3343,9 @@ def handle_input(msg):
             PAD["rt" if name == "gas" else "lt"] = val
             PAD["pt"] = time.monotonic()
             pad_push()
-        elif name in ("gas", "brake", "nitro", "respawn") and steer_keys()[name]:
+        elif name in PAD_BUTTONS and pad_mode():
+            pad_button(name, bool(msg.get("down")))
+        elif name in ("gas", "brake", "nitro", "respawn", "handbrake") and steer_keys()[name]:
             down = bool(msg.get("down"))
             game_key(_vk(steer_keys()[name]), down)
             (steer["pedals"].add if down else steer["pedals"].discard)(name)
@@ -3308,6 +3383,8 @@ async def api_ws(request):
                         continue
                     if t != "k":  # keep-awake ticks aren't real input
                         count += 1
+                    if t == "steer":
+                        LINK_NOW["kind"] = via
                     handle_input(m)
             except Exception as exc:
                 log(f"[touchpad] {type(exc).__name__}: {exc}")
@@ -3555,7 +3632,7 @@ def build_state(remote):
     lan_base = f"http://{lan}:{LAN_TOUCHPAD_PORT}" if lan else None
     return {**state, "server_time": time.time(), "ui_version": ui_version, "lan_base": lan_base, "remote": remote,
             "remote_url": f"http://{REMOTE['ip']}:{REMOTE_PORT}" if REMOTE.get("ip") else None,
-            "steer_keys": steer_keys(), "display": display_status(), "settings": SETTINGS,
+            "steer_keys": steer_keys(), "steer_for": steer_for(), "steer_game": steer_game() or "", "display": display_status(), "settings": SETTINGS,
             "pad": {"ok": PAD["pad"] is not None, "installed": pad_installed(), "why": PAD["why"]}}
 
 
@@ -3875,6 +3952,30 @@ async def _adb(adb, *args, timeout=15):
     return proc.returncode, out.decode(errors="replace").strip()
 
 
+_OTHER_DEVICES = {}  # adb serial -> its ro.serialno (or "?"), so each phone is only asked once
+
+
+async def _is_dashboard_phone(adb, serial, st, phone_serial):
+    """True only for the dashboard phone. adb's serial is normally the phone's own serial number; if it isn't,
+    ask the phone once (reading a property changes nothing on it). Unauthorised phones can't be asked: if the
+    serial doesn't match, they're treated as someone else's and ignored."""
+    if serial == phone_serial:
+        return True
+    if st != "device":  # not authorised yet: can't ask it - not ours (ask again once it's authorised)
+        if serial not in _OTHER_DEVICES:
+            _OTHER_DEVICES[serial] = None
+            log("[USB] another device is plugged in (not authorised) - not the dashboard phone, so leaving it alone")
+        return False
+    if not _OTHER_DEVICES.get(serial):
+        _, out = await _adb(adb, "-s", serial, "shell", "getprop ro.serialno; getprop ro.product.model", timeout=6)
+        parts = out.split()
+        _OTHER_DEVICES[serial] = parts[0] if parts else "?"
+        if _OTHER_DEVICES[serial] != phone_serial:
+            model = " ".join(parts[1:])[:40] or "unknown model"
+            log(f"[USB] another device is plugged in ({model}) - not the dashboard phone, so leaving it alone")
+    return _OTHER_DEVICES[serial] == phone_serial
+
+
 async def _adb_devices(adb):
     _, out = await _adb(adb, "devices")
     found = {}
@@ -3909,10 +4010,13 @@ async def usb_loop():
         try:
             devs = await _adb_devices(adb)
 
-            # ---- USB cable
+            # ---- USB cable - ONLY the dashboard phone (serial saved in phone.json). Any other phone plugged
+            # into the laptop is left alone: no wireless debugging switched on, no port forwarding.
             for serial, st in devs.items():
                 if ":" in serial:
                     continue  # that's a Wi-Fi connection
+                if phone_serial and not await _is_dashboard_phone(adb, serial, st, phone_serial):
+                    continue
                 if st == "unauthorized":
                     notes.append("tap Allow on the phone")
                     continue
@@ -3921,11 +4025,13 @@ async def usb_loop():
                 # learn the phone's current Wi-Fi address
                 _, out = await _adb(adb, "-s", serial, "shell", "ip -f inet addr show wlan0")
                 m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
-                if not phone_serial:
+                if not phone_serial:  # first phone ever plugged in becomes THE dashboard phone
                     _, sn = await _adb(adb, "-s", serial, "shell", "getprop ro.serialno")
                     if re.fullmatch(r"[A-Za-z0-9]{6,32}", sn.strip()):
                         phone_serial = sn.strip()
                         _save_phone_ip(m.group(1) if m else phone_ip, phone_serial)
+                        log("[USB] this phone is now the dashboard phone - other phones plugged in later are left alone "
+                            "(to use a different phone, delete \"serial\" from phone.json)")
                 if m and m.group(1) != phone_ip:
                     phone_ip = m.group(1)
                     _save_phone_ip(phone_ip, phone_serial)

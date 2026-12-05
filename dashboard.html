@@ -451,6 +451,7 @@
     background: rgba(255,97,97,.14); color: #ffb3b3; touch-action: none; transition: transform .08s, background .1s; }
   .pedal.gas { background: rgba(79,214,156,.14); color: #a8f0cf; flex: 1.6; }
   .pedal.nitro { background: rgba(122,168,255,.16); color: #cfe0ff; flex: .8; font-size: 15px; }
+  .pedal.hbrake { background: rgba(229,72,77,.14); color: #ffc2c4; flex: .7; font-size: 13.5px; }
   .pedal.down { transform: scale(.96); filter: brightness(1.8); }
   .pedal .pk { display: block; font-size: 11px; font-weight: 600; letter-spacing: .04em; opacity: .7; margin-top: 4px; text-transform: none; }
   .pedal.unused, .btn.respawn.unused { display: none; }
@@ -480,6 +481,10 @@
   #wheel { width: auto; height: 46%; flex: 1; min-height: 0; color: #cfd6e6; transition: transform .05s linear; }
   #steerView.live #wheel { color: var(--accent); }
   #wheel { filter: drop-shadow(0 10px 18px rgba(0,0,0,.45)); }
+  /* Driving: drop the shadow/glow filters - re-drawing a filtered, rotating wheel ~60x a second made the A03s stall */
+  body.driving #wheel, body.driving #wheel .led { filter: none !important; transition: none; }
+  body.driving #wheel { will-change: transform; }
+  body.driving .pedal, body.driving .btn { box-shadow: none !important; }
   #wheel .grip { fill: none; stroke: #111318; stroke-width: 19; stroke-linecap: round; stroke-dasharray: 2.2 2.2; }
   #wheel .led { fill: #232733; stroke: #0b0d12; stroke-width: 1; transition: fill .08s; }
   #wheel .led.g { fill: #3dd68c; filter: drop-shadow(0 0 3px #3dd68c); } #wheel .led.y { fill: #f5bd4f; filter: drop-shadow(0 0 3px #f5bd4f); }
@@ -997,6 +1002,7 @@
         <div class="stCol">
           <button type="button" class="btn backBtn" data-back>&larr; Back</button>
           <button type="button" class="btn respawn" id="pRespawn" data-pedal="respawn">&#10226; Respawn <small class="pk"></small></button>
+          <button type="button" class="pedal hbrake unused" id="pHandbrake" data-pedal="handbrake">HANDBRAKE<small class="pk" data-pk="handbrake"></small></button>
           <button type="button" class="pedal" id="pBrake" data-pedal="brake"><i class="pf"></i><span class="pl">BRAKE</span><em class="pv">0</em><small class="pk" data-pk="brake"></small></button>
         </div>
         <div class="stMid card">
@@ -1152,7 +1158,7 @@
   <div id="keysSheet">
     <div class="sheet" style="width:min(620px,100%)">
       <div class="sheetHead"><h3>Steering setup</h3><button type="button" class="sheetX" id="keysClose" aria-label="Close">&times;</button></div>
-      <div style="color:var(--dim);font-size:12.5px;margin:2px 0 10px">Match what the game uses (in Asphalt: Settings &rarr; Controls). Changes apply straight away.</div>
+      <div id="keysFor" style="color:var(--dim);font-size:12.5px;margin:2px 0 10px">Match what the game uses (in Asphalt: Settings &rarr; Controls). Changes apply straight away.</div>
       <div id="keysRows"></div>
     </div>
   </div>
@@ -1310,7 +1316,11 @@
   pages.addEventListener("scroll", function () {
     var i = currentPage();
     for (var k = 0; k < dots.length; k++) dots[k].classList.toggle("on", k === i);
-    clearTimeout(scrollT); scrollT = setTimeout(function () { sset("dd_page", currentPageId() || "home"); sendView(false); }, 300);
+    clearTimeout(scrollT); scrollT = setTimeout(function () {
+      sset("dd_page", currentPageId() || "home"); sendView(false);
+      // swiped away from the wheel: stop steering (it starts by itself from the pedals now, so Stop is easy to forget)
+      if (steerOn && currentPageId() !== "tools") stopSteering();
+    }, 300);
   });
   var savedPage = sget("dd_page") || "home";
   if (/^\d$/.test(savedPage)) savedPage = ["home", "ctl", "tp", "tools"][+savedPage] || "home";  // older versions saved a number
@@ -1586,13 +1596,18 @@
   function stopSteering() {
     if (steerOn) wsSend({ t: "steer", v: 0 });
     steerOn = false; $("stGo").classList.remove("on"); $("stGo").innerHTML = "&#9654; Start"; $("steerView").classList.remove("live");
+    document.body.classList.remove("driving");
+  }
+  function startSteering() {
+    if (!gotMotion) { toast("No motion sensor readings yet - hold the phone upright"); }
+    if (smoothA != null) steerZero = smoothA;  // whatever angle you're holding now = straight ahead
+    steerOn = true; $("stGo").classList.add("on"); $("stGo").innerHTML = "&#9632; Stop"; $("steerView").classList.add("live");
+    document.body.classList.add("driving");
   }
   $("stGo").addEventListener("click", function () {
     flash(this);
     if (steerOn) { stopSteering(); return; }
-    if (!gotMotion) { toast("No motion sensor readings yet - hold the phone upright"); }
-    if (smoothA != null) steerZero = smoothA;  // whatever angle you're holding now = straight ahead
-    steerOn = true; this.classList.add("on"); this.innerHTML = "&#9632; Stop"; $("steerView").classList.add("live");
+    startSteering();
   });
   $("stCenter").addEventListener("click", function () { flash(this); if (smoothA != null) { steerZero = smoothA; toast("Centered"); } });
   $("stInvert").addEventListener("click", function () {
@@ -1625,7 +1640,19 @@
       if (side !== 0 && lastSide !== 0 && side !== lastSide) navigator.vibrate(18);
       if (side !== 0) lastSide = side;
     }
-    if (tools.classList.contains("show-steer")) {
+    wheelArgs = [flat, rel, v];   // draw the newest reading, at most once per screen frame
+    if (tools.classList.contains("show-steer") && !wheelQueued) {
+      wheelQueued = true;
+      requestAnimationFrame(function () { wheelQueued = false; drawWheel(wheelArgs[0], wheelArgs[1], wheelArgs[2]); });
+    }
+    if (steerOn) {
+      var now = Date.now();
+      if (now - lastSend > 33 || Math.abs(v - lastV) > 0.05) { wsSend({ t: "steer", v: Math.round(v * 100) / 100, g: lastSend ? now - lastSend : 0 }); lastSend = now; lastV = v; }
+    }
+  });
+  var wheelQueued = false, wheelArgs = [false, 0, 0];
+  function drawWheel(flat, rel, v) {
+    {
       $("wheel").style.transform = "rotate(" + (flat ? 0 : Math.max(-90, Math.min(90, rel))).toFixed(1) + "deg)";
       setLeds(flat ? 0 : v);
       $("stDeg").textContent = (flat ? 0 : Math.round(rel)) + "°";
@@ -1634,11 +1661,7 @@
       hint.textContent = flat ? "Lift the phone upright - it can't sense turning while flat" : (steerOn ? "Driving - turn clockwise to steer right" : "Hold the phone upright, like a steering wheel, then Start");
       hint.classList.toggle("warn", flat);
     }
-    if (steerOn) {
-      var now = Date.now();
-      if (now - lastSend > 33 || Math.abs(v - lastV) > 0.05) { wsSend({ t: "steer", v: Math.round(v * 100) / 100 }); lastSend = now; lastV = v; }
-    }
-  });
+  }
   // pedals: held while your finger is on them
   // In controller mode GAS and BRAKE are analog: where your finger sits on the bar = how hard (bottom light, top full).
   var padMode = false;
@@ -1661,6 +1684,8 @@
     }
     function down(e) {
       e.preventDefault(); if (isDown) return; isDown = true; b.classList.add("down");
+      // touching a pedal = you're driving: start tilt-steering too (it used to need the Start button first)
+      if (!steerOn && gotMotion && k !== "respawn") { startSteering(); toast("Steering on - the angle you hold now is straight"); }
       if (analog && padMode) {
         val = fromY(e); show(val); sendVal(true);
         keepAlive = setInterval(function () { sendVal(true); }, 400);
@@ -1689,14 +1714,23 @@
                   ["gas", "Gas", [["", "Off"], ["w", "W"], ["up", "\u2191 Up"], ["shift", "Shift"]]],
                   ["brake", "Brake / drift", [["s", "S"], ["down", "\u2193 Down"], ["ctrl", "Ctrl"]]],
                   ["nitro", "Nitro", [["space", "Space"], ["shift", "Shift"], ["ctrl", "Ctrl"], ["n", "N"]]],
+                  ["handbrake", "Handbrake", [["", "Off"], ["space", "Space"], ["ctrl", "Ctrl"], ["shift", "Shift"], ["x", "X"]]],
                   ["steer", "Steering", [["a", "A / D"], ["left", "\u2190 / \u2192"]]]];
-  var curKeys = {}, padInfo = {};
+  var curKeys = {}, padInfo = {}, steerGame = "", steerFor = "";
+  function keysForText() {
+    var el = $("keysFor"); if (!el) return;
+    el.textContent = steerGame
+      ? (steerFor ? "Using your saved setup for " + steerGame + ". Changes are saved for this game only."
+                  : steerGame + " is running - changes here are saved for this game only, and used every time it starts.")
+      : "No game running - this is your default setup. Change it while a game runs to give that game its own.";
+  }
   function renderKeys() {
+    keysForText();
     var pm = curKeys.mode === "pad";
     $("keysRows").innerHTML = KEY_ROWS.map(function (r) {
       var cur = r[0] === "steer" ? curKeys.left : r[0] === "resp" ? respLvl : curKeys[r[0]];
       // in controller mode steering/gas/brake go through the controller, so their key rows don't apply
-      if (pm && (r[0] === "gas" || r[0] === "brake" || r[0] === "steer")) return "";
+      if (pm && (r[0] === "gas" || r[0] === "brake" || r[0] === "steer" || r[0] === "nitro" || r[0] === "handbrake")) return "";
       return "<div class='kRow'><span>" + r[1] + "</span>" + r[2].map(function (o) {
         var dis = r[0] === "mode" && o[0] === "pad" && padInfo.installed === false;
         return "<button type='button' class='btn" + (o[0] === cur ? " on" : "") + "'" + (dis ? " disabled" : "") + " data-k='" + r[0] + "' data-v='" + o[0] + "'>" + o[1] + "</button>";
@@ -1704,7 +1738,7 @@
     }).join("") + "<div id='padNote'></div>";
     var note = $("padNote");
     if (padInfo.installed === false) { note.textContent = "Controller mode needs the controller driver on the laptop (README: Controller mode)."; note.className = "warn"; }
-    else if (pm) note.textContent = "Analog: steering on the left stick, GAS = right trigger, BRAKE = left trigger. Slide your finger up the pedal for more.";
+    else if (pm) note.textContent = "Like an Xbox controller: steering = left stick, GAS = right trigger, BRAKE = left trigger, NITRO = A, HANDBRAKE = X. Slide your finger up a pedal for more.";
     else note.textContent = "Keyboard: taps the keys. Controller: smooth, analog steering and pedals.";
   }
   $("stKeys").addEventListener("click", function () { renderKeys(); $("keysSheet").classList.add("show"); });
@@ -1716,7 +1750,8 @@
     if (k === "resp") { respLvl = v; sset("dd_resp", v); renderKeys(); toast("Saved"); return; }  // phone-only setting
     if (k === "steer") { body.left = v; body.right = v === "a" ? "d" : "right"; } else body[k] = v;
     post("/api/steer-keys", body).then(function (r) {
-      if (r && r.ok) { curKeys = r.steer_keys; renderKeys(); applyKeys(curKeys); toast("Saved"); }
+      if (r && r.ok) { curKeys = r.steer_keys; steerFor = r.steer_for || ""; steerGame = r.steer_game || ""; keysForText(); renderKeys(); applyKeys(curKeys);
+        toast(steerGame ? "Saved for " + steerGame : "Saved as default"); }
       else toast((r && r.error) || "Couldn't save");
     }).catch(function () { toast("Couldn't reach the laptop"); });
   });
@@ -1725,9 +1760,10 @@
     document.body.classList.toggle("padmode", padMode);
     $("pRespawn").classList.toggle("unused", !sk.respawn);
     $("pRespawn").querySelector(".pk").textContent = sk.respawn ? "(" + sk.respawn.toUpperCase() + ")" : "";
-    ["gas", "brake", "nitro"].forEach(function (k) {
+    var PADNAME = { gas: "right trigger", brake: "left trigger", nitro: "A button", handbrake: "X button" };
+    ["gas", "brake", "nitro", "handbrake"].forEach(function (k) {
       var el = $("p" + k.charAt(0).toUpperCase() + k.slice(1)); if (!el || !(k in sk)) return;
-      if (padMode && k !== "nitro") { el.classList.remove("unused"); el.querySelector(".pk").textContent = k === "gas" ? "right trigger" : "left trigger"; return; }
+      if (padMode) { el.classList.remove("unused"); el.querySelector(".pk").textContent = PADNAME[k]; return; }
       el.classList.toggle("unused", !sk[k]);
       el.querySelector(".pk").textContent = sk[k] ? "key: " + (sk[k] === "up" ? "\u2191" : sk[k] === "down" ? "\u2193" : sk[k].toUpperCase()) : "";
     });
@@ -3107,6 +3143,7 @@
     if (sb && dsp.screen) { sb.setAttribute("data-ctl", scrOff ? "screen_on" : "screen_off"); sb.lastChild.textContent = scrOff ? "Wake screen" : "Screen off"; }
     if (s.pad) padInfo = s.pad;
     if (s.steer_keys) { curKeys = s.steer_keys; applyKeys(curKeys); }
+    if (s.steer_game !== undefined && (s.steer_game !== steerGame || (s.steer_for || "") !== steerFor)) { steerGame = s.steer_game; steerFor = s.steer_for || ""; keysForText(); }
     var lb = document.querySelector('[data-ctl="lock"]');
     if (lb) lb.lastChild.textContent = sys.locked === true ? "Locked" : "Lock PC";
     // top bar
@@ -3202,10 +3239,15 @@
   }
   function offline(title, msg) { $("offTitle").textContent = title; $("offMsg").textContent = msg; $("offline").style.display = "flex"; }
   var stCache = {}, stHash = {}, live = {}, lastPush = 0, lastPoll = 0;
+  var lastRender = 0, pendingState = null;
+  setInterval(function () { if (pendingState && !(steerOn && tools.classList.contains("show-steer"))) { var p = pendingState; pendingState = null; lastRender = Date.now(); render(p); } }, 500);
   function handleState(s, t0) {
     // reload by itself when dashboard.html is updated on the laptop
     if (s.ui_version) { if (uiVersion == null) uiVersion = s.ui_version; else if (s.ui_version !== uiVersion) { location.reload(); return; } }
-    fails = 0; $("offline").style.display = "none"; render(s);
+    fails = 0; $("offline").style.display = "none";
+    // while you drive, redraw the other cards only every 3 s - full redraws made the slow phone stall the steering
+    if (steerOn && tools.classList.contains("show-steer") && Date.now() - lastRender < 3000) { pendingState = s; }
+    else { pendingState = null; lastRender = Date.now(); render(s); }
     if (s.lan_base) sset("dd_lan", s.lan_base);
     // cable plugged in -> use it; otherwise use the direct Wi-Fi link (faster than ADB over Wi-Fi)
     var want = s.link && s.link.usb ? "" : (s.lan_base && Date.now() > lanCooldown ? s.lan_base : "");
