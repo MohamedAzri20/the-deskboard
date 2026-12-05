@@ -1683,7 +1683,7 @@ def clean_settings(raw):
             "tools": _order(raw.get("tools"), TOOL_IDS), "hidden_tools": _subset(raw.get("hidden_tools"), TOOL_IDS),
             "hidden_cards": _subset(raw.get("hidden_cards"), CARD_IDS), "hidden_games": sorted(set(games)),
             "weather": wx, "units": "f" if raw.get("units") == "f" else d["units"],
-            "look": "classic" if raw.get("look") == "classic" else d["look"],
+            "look": raw.get("look") if raw.get("look") in ("glass", "lite", "classic") else d["look"],
             "reduce_motion": raw.get("reduce_motion") is True,
             "clock2": raw.get("clock2") if raw.get("clock2") in CLOCK2_IDS else "",  # second clock in the top bar, "" = off
             "idle_home": _choice(raw.get("idle_home"), IDLE_CHOICES),
