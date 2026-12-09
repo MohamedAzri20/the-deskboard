@@ -2902,7 +2902,7 @@
         '<button type="button" class="btn ghRef" id="stUpdCheck"' + (u.busy ? " disabled" : "") + '>Check now</button></div>';
       if (u.available) {
         h += '<div class="sRow"><span class="si">\u2B06\uFE0F</span><span class="sn">Update to v' + esc(u.latest) + '<small>' + (u.can_install
-            ? "Downloads it, backs up the current files, restarts. Your settings and data stay." : "This release has no download file - update by hand from GitHub") + '</small></span>' +
+            ? (u.app ? "Downloads the new installer, checks it and installs it. Your settings and data stay." : "Downloads it, backs up the current files, restarts. Your settings and data stay.") : "This release has no download file - update by hand from GitHub") + '</small></span>' +
           (u.can_install ? '<button type="button" class="btn ghRef" id="stUpdGo"' + (u.busy ? " disabled" : "") + '>Update now</button>' : '') + '</div>';
         if (u.notes) h += '<div class="updNotes">' + esc(u.notes.replace(/\r/g, "").replace(/^#+\s*/gm, "").replace(/\*\*|`/g, "").replace(/^\s*[-*]\s+/gm, "\u2022 ")) + '</div>';
       }
@@ -2910,7 +2910,8 @@
         '<button type="button" class="btn ghRef" id="stUpdBack"' + (u.busy ? " disabled" : "") + '>Go back</button></div>';
       h += '<div class="sRow' + (D.update_check !== false ? '' : ' off') + '"><span class="si">\uD83D\uDD14</span><span class="sn">Check once a day<small>Only tells you - nothing installs without your tap</small></span>' +
         '<button type="button" class="sw' + (D.update_check !== false ? ' on' : '') + '" id="stUpdAuto" aria-label="Check for updates once a day"></button></div>' +
-        '<div class="sNote">Updates replace only the app\'s own files (server.py, dashboard.html, launchers, icons). The old ones are kept in the _backups folder on the laptop.</div>';
+        '<div class="sNote">' + (u.app ? "The app downloads the new installer from GitHub, checks it and runs it - your settings and data stay." :
+          "Updates replace only the app\'s own files (server.py, dashboard.html, launchers, icons). The old ones are kept in the _backups folder on the laptop.") + '</div>';
     } else {
       h = '<div class="sRow"><span class="si">↺</span><span class="sn">Reset layout<small>Pages, tools, cards and games back to default</small></span><button type="button" class="btn ghRef" id="stResetL">Reset</button></div>' +
         '<div class="sRow"><span class="si">⚠️</span><span class="sn">Reset everything<small>Also weather, look and laptop access (all switched off)</small></span><button type="button" class="btn danger" id="stResetA" style="height:34px;padding:0 14px">Reset all</button></div>';

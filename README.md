@@ -61,18 +61,29 @@ Ping, jitter and drops for the last 5 minutes, live speed, today's data, an on-d
 
 You need a **Windows** laptop, an **Android** phone with Chrome, and a USB cable that carries data (not a charge-only one).
 
-1. **Download** [**TheDeskBoard.zip**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard.zip)
-   and unzip it somewhere simple (right-click → **Extract All**), e.g. `C:\DeskBoard`.
-2. Double-click **Setup.bat**. It installs Python if you don't have it, downloads Google's Android tools (adb),
-   installs the Python packages, then tells you what to do on the phone and waits for it.
-   If Windows says *"Windows protected your PC"*, click **More info → Run anyway** (you can open Setup.bat in
-   Notepad first to read exactly what it does).
-3. **On the phone**, as Setup shows you: Settings → About phone → tap **Build number** 7 times, then in
-   Developer options turn on **USB debugging** and **Stay awake**. Plug it in and tap **Allow**.
+1. **Download and run** [**TheDeskBoard-Setup.exe**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard-Setup.exe).
+   It installs for your Windows account only (no admin password) and needs nothing else - Python is built in,
+   and the Android tools (adb) download by themselves on first start.
+   Windows may say *"Windows protected your PC"* because the app isn't code-signed: click **More info → Run anyway**.
+2. **On the phone**: Settings → About phone → tap **Build number** 7 times, then in Developer options turn on
+   **USB debugging** and **Stay awake**. Plug it into the laptop and tap **Allow**.
    Android only lets *you* do this step - no program can switch it on for you.
+3. The dashboard opens on the phone by itself. On the phone, use Chrome's menu → **Install app** so it opens full screen.
 
-Setup then starts the dashboard (it opens on the phone by itself) and offers to start it automatically with Windows.
-On the phone, use Chrome's menu → **Install app** so it opens full screen.
+The app lives in the **tray by the clock**: right-click its icon for *Open on this laptop*, *Start with Windows*,
+*Open folder*, *Open log*, *Phone setup help* and *Quit*. Uninstall it like any app (Windows Settings → Apps).
+
+<details><summary>Running it from the source files instead (zip + Setup.bat)</summary>
+
+1. Download [**TheDeskBoard.zip**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard.zip)
+   and unzip it (right-click → **Extract All**), e.g. to `C:\DeskBoard`.
+2. Double-click **Setup.bat**. It installs Python if needed, downloads adb, installs the packages, shows the phone
+   steps and waits for the phone, then starts the dashboard.
+
+Day to day: `Start Hidden.vbs` starts it, `Stop Dashboard.bat` stops it, `Enable Autostart.vbs` /
+`Disable Autostart.vbs` switch starting with Windows on or off.
+
+</details>
 
 <details><summary>Setting it up by hand instead</summary>
 
@@ -85,18 +96,12 @@ On the phone, use Chrome's menu → **Install app** so it opens full screen.
 
 </details>
 
-Day to day:
-
-| File | Does |
-| --- | --- |
-| `Start Hidden.vbs` | Starts it in the background (no window) |
-| `Stop Dashboard.bat` | Stops it |
-| `Enable Autostart.vbs` / `Disable Autostart.vbs` | Start it hidden when you sign in to Windows, or stop doing that |
-| `dashboard.log` | What it's doing, if something doesn't work |
+If something doesn't work, `dashboard.log` (tray icon → *Open log*) says what it's doing.
 
 ### Updates
 On the phone: **Settings › Updates › Check now**. If a newer release exists you see what changed and an
-**Update now** button. The laptop downloads that release's `TheDeskBoard.zip`, checks it against GitHub's
+**Update now** button. The app downloads the new `TheDeskBoard-Setup.exe`, checks it against GitHub's sha256
+fingerprint and installs it over itself (your settings stay). The zip version downloads `TheDeskBoard.zip`, checks it against GitHub's
 sha256 fingerprint, backs up the current files to `_backups\before-update-<version>`, swaps in the new ones
 and restarts (about 10 seconds). Only the app's own files are replaced (`server.py`, `dashboard.html`,
 `sw.js`, `requirements.txt`, the launchers and icons) - your settings, key, logins, to-dos and logs are never
@@ -136,7 +141,7 @@ keeps working when you unplug it. Tip: reserve the phone's address in your route
      [github.com/nefarius/ViGEmBus/releases](https://github.com/nefarius/ViGEmBus/releases)
      (`ViGEmBus_1.22.0_x64_x86_arm64.exe`). The project is retired but this last version is signed and works
      on Windows 10/11.
-  2. Then `python -m pip install vgamepad`. Do this *after* step 1 - vgamepad would otherwise start its
+  2. Then `python -m pip install vgamepad` (the zip version only for now - the app doesn't include controller mode yet). Do this *after* step 1 - vgamepad would otherwise start its
      own older driver installer (if it still pops one up, cancel it).
   3. Restart the laptop, start the dashboard, and on the phone pick Steering wheel › Keys › *Controller*.
      The log should say `[pad] virtual Xbox controller ready`.

@@ -17,6 +17,7 @@ import asyncio
 import collections
 import html
 import concurrent.futures
+import ctypes
 import functools
 import gc
 import hashlib
@@ -41,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.1.3"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.2.0"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -54,8 +55,12 @@ LAN_TOUCHPAD_PORT = 8766
 REMOTE_PORT = 8767  # Remote mode: only on the Tailscale address, only for your own Tailscale devices
 PAGE_ORIGIN = f"http://localhost:{PORT}"  # the installed app's address; allowed to call the Wi-Fi link
 LHM_URL = "http://127.0.0.1:8085/data.json"   # LibreHardwareMonitor -> Options -> Remote Web Server
-HERE = Path(__file__).resolve().parent
+# FROZEN = running as TheDeskBoard.exe (built with PyInstaller). Then the app's folder is where the .exe is
+# (the installer puts dashboard.html etc. next to it, and settings/logs are kept there too).
+FROZEN = bool(getattr(sys, "frozen", False))
+HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
 TOKEN_FILE = HERE / "key.txt"
+FIRST_RUN = not TOKEN_FILE.exists()   # no key yet = brand-new install (the app shows a welcome note)
 LOG_FILE = HERE / "dashboard.log"
 
 
@@ -3801,6 +3806,35 @@ def find_adb():
     return next((c for c in candidates if c and Path(c).is_file()), None)
 
 
+ADB_ZIP_URL = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip"
+
+
+async def download_adb():
+    """First run without adb: fetch Google's platform-tools (about 7 MB) into this folder. Windows only."""
+    if os.name != "nt":
+        return None
+    log("[USB] adb not found - downloading Google's platform-tools (one time)...")
+    try:
+        async with HTTP["session"].get(ADB_ZIP_URL, timeout=ClientTimeout(total=300)) as r:
+            if r.status != 200:
+                raise RuntimeError(f"download failed ({r.status})")
+            data = await r.content.read(80 * 1024 * 1024)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for info in z.infolist():
+                parts = info.filename.replace("\\", "/").split("/")
+                if parts[0] != "platform-tools" or ".." in parts or info.filename.startswith("/") or info.is_dir():
+                    continue   # only files inside platform-tools/
+                dest = HERE.joinpath(*parts)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(z.read(info))
+        adb = find_adb()
+        log(f"[USB] platform-tools downloaded: {adb}" if adb else "[USB] platform-tools download had no adb.exe")
+        return adb
+    except Exception as exc:
+        log(f"[USB] couldn't download platform-tools: {exc}")
+        return None
+
+
 ADB_NOW = {"adb": None, "serial": None}  # how usb_loop currently reaches the phone (for the Wi-Fi check)
 
 # ---- phone Wi-Fi check: signal strength (from the phone) + ping laptop -> phone (20 x)
@@ -4051,6 +4085,8 @@ async def usb_loop():
     or over Wi-Fi (wireless ADB) when unplugged. Wireless mode is switched on automatically whenever
     the phone is plugged in, and stays on until the phone restarts."""
     adb = find_adb()
+    if not adb:
+        adb = await download_adb()
     if not adb:
         log("[USB] adb.exe not found - USB mode off. Put the platform-tools folder inside this folder.")
         return
@@ -4454,7 +4490,7 @@ async def status_loop():
 UPDATE_FILES = ("server.py", "dashboard.html", "sw.js", "requirements.txt", "icon-192.png", "icon-512.png",
                 "Start Dashboard.bat", "Start Hidden.vbs", "Stop Dashboard.bat", "Enable Autostart.vbs", "Disable Autostart.vbs",
                 "Setup.bat")
-UPDATE_ASSET = "TheDeskBoard.zip"
+UPDATE_ASSET = "TheDeskBoard-Setup.exe" if FROZEN else "TheDeskBoard.zip"   # the app updates with the installer
 UPDATE_LOG = HERE / "update.json"   # what the last update replaced (for "Go back")
 UPD = {"latest": None, "notes": "", "url": None, "digest": None, "page": None, "checked": 0.0, "error": None, "busy": None}
 
@@ -4480,7 +4516,8 @@ def update_public():
     return {"current": APP_VERSION, "latest": UPD["latest"], "available": newer, "notes": UPD["notes"] if newer else "",
             "page": UPD["page"], "checked": UPD["checked"], "error": UPD["error"], "busy": UPD["busy"],
             "can_install": newer and bool(UPD["url"] and UPD["digest"]),
-            "back_to": last["from"] if last and last.get("to") == APP_VERSION else None}
+            "back_to": last["from"] if last and last.get("to") == APP_VERSION and not FROZEN else None,
+            "app": FROZEN}
 
 
 async def check_update():
@@ -4521,9 +4558,13 @@ async def update_loop():
 
 def _restart_soon():
     """Start a fresh copy that waits for this one to exit, then exit (like Stop + Start)."""
-    args = [sys.executable, str(HERE / "server.py"), "--after", str(os.getpid())]
+    args = ([sys.executable] if FROZEN else [sys.executable, str(HERE / "server.py")]) + ["--after", str(os.getpid())]
     flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(args, cwd=str(HERE), creationflags=flags, close_fds=True)
+    _exit_soon()
+
+
+def _exit_soon():
     def bye():
         time.sleep(1.0)   # let the phone get its answer first
         try:
@@ -4564,10 +4605,37 @@ async def _pip_install(req_bytes):
             pass
 
 
+async def install_update_app(url, want, ver):
+    """The .exe version: download the new installer, check its fingerprint, run it quietly, then exit
+    (the installer replaces the program files and starts the new version)."""
+    UPD["busy"] = "Downloading..."; state["update_tick"] = time.time()
+    async with HTTP["session"].get(url, timeout=ClientTimeout(total=600), headers={"User-Agent": "TheDeskBoard"}) as r:
+        if r.status != 200:
+            raise RuntimeError(f"download failed ({r.status})")
+        data = await r.content.read(300 * 1024 * 1024 + 1)
+    if len(data) > 300 * 1024 * 1024:
+        raise RuntimeError("download is too big - refused")
+    if hashlib.sha256(data).hexdigest() != want:
+        raise RuntimeError("the download doesn't match GitHub's fingerprint - refused, nothing changed")
+    folder = HERE / "_update"
+    folder.mkdir(exist_ok=True)
+    setup = folder / f"TheDeskBoard-Setup-{ver}.exe"
+    setup.write_bytes(data)
+    log(f"[update] running the v{ver} installer")
+    flags = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={HERE}"],
+                     cwd=str(folder), creationflags=flags, close_fds=True)
+    UPD["busy"] = "Installing..."; state["update_tick"] = time.time()
+    _exit_soon()
+
+
 async def install_update():
     url, want, ver = UPD["url"], UPD["digest"], UPD["latest"]
     if not (url and want and ver and _ver(ver) > _ver(APP_VERSION)):
         raise RuntimeError("no update to install - check again first")
+    if FROZEN:
+        await install_update_app(url, want, ver)
+        return
     UPD["busy"] = "Downloading..."; state["update_tick"] = time.time()
     async with HTTP["session"].get(url, timeout=ClientTimeout(total=120), headers={"User-Agent": "TheDeskBoard"}) as r:
         if r.status != 200:
@@ -4621,11 +4689,12 @@ async def api_update(request):
             await check_update()
         elif action == "install":
             await install_update()
-            UPD["busy"] = "Restarting..."; state["update_tick"] = time.time()
-            _restart_soon()
+            if not FROZEN:   # the app version's installer restarts it
+                UPD["busy"] = "Restarting..."; state["update_tick"] = time.time()
+                _restart_soon()
         elif action == "rollback":
             last = _last_update()
-            if not last or last.get("to") != APP_VERSION:
+            if FROZEN or not last or last.get("to") != APP_VERSION:
                 raise RuntimeError("there's no earlier version to go back to")
             src = HERE / last["backup"]
             files = {n: (src / n).read_bytes() for n in UPDATE_FILES if (src / n).exists()}
@@ -4709,12 +4778,105 @@ def _wait_for_old_copy():
     log(f"[update] restarted - now v{APP_VERSION}")
 
 
+# ---- the app version (TheDeskBoard.exe): icon by the clock instead of a console window
+AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_NAME = "TheDeskBoard"
+HELP_URL = "https://github.com/MohamedAzri20/the-deskboard#setup"
+
+
+def _autostart_cmd():
+    return f'"{sys.executable}" --autostart'
+
+
+def autostart_on():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_KEY) as k:
+            return bool(winreg.QueryValueEx(k, AUTOSTART_NAME)[0])
+    except Exception:
+        return False
+
+
+def set_autostart(on):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, AUTOSTART_NAME, 0, winreg.REG_SZ, _autostart_cmd())
+        else:
+            try:
+                winreg.DeleteValue(k, AUTOSTART_NAME)
+            except FileNotFoundError:
+                pass
+    log(f"[app] start with Windows: {'on' if on else 'off'}")
+
+
+def message_box(text, title="The DeskBoard"):
+    try:
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)   # MB_ICONINFORMATION
+    except Exception:
+        pass
+
+
+def start_tray():
+    """Tray icon menu: open, start with Windows, folder, log, help, quit. Only in the app version."""
+    if not (FROZEN or "--tray" in sys.argv) or os.name != "nt":
+        return
+    try:
+        import pystray
+        from PIL import Image
+    except Exception as exc:
+        log(f"[app] no tray icon ({exc})")
+        return
+    import webbrowser
+
+    def quit_app(icon, _item):
+        log("[app] quit from the tray icon")
+        icon.stop()
+        try:
+            release_all_game_keys()
+        except Exception:
+            pass
+        os._exit(0)
+
+    def toggle_autostart(_icon, _item):
+        try:
+            set_autostart(not autostart_on())
+        except Exception as exc:
+            log(f"[app] couldn't change start with Windows: {exc}")
+
+    menu = pystray.Menu(
+        pystray.MenuItem(f"The DeskBoard v{APP_VERSION}", None, enabled=False),
+        pystray.MenuItem("Open on this laptop", lambda *_: webbrowser.open(f"http://localhost:{PORT}/?key={KEY}"), default=True),
+        pystray.MenuItem("Start with Windows", toggle_autostart, checked=lambda _item: autostart_on()),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Open folder", lambda *_: os.startfile(str(HERE))),
+        pystray.MenuItem("Open log", lambda *_: os.startfile(str(LOG_FILE))),
+        pystray.MenuItem("Phone setup help", lambda *_: webbrowser.open(HELP_URL)),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Quit", quit_app),
+    )
+    icon = pystray.Icon("TheDeskBoard", Image.open(HERE / "icon-192.png"), "The DeskBoard", menu)
+    icon.run_detached()
+    if FIRST_RUN:
+        def welcome():
+            time.sleep(2)
+            try:
+                icon.notify("Running. Now plug in your Android phone (USB debugging on) - "
+                            "right-click this icon for Phone setup help.", "The DeskBoard")
+            except Exception:
+                pass
+        threading.Thread(target=welcome, daemon=True).start()
+    log("[app] tray icon ready")
+
+
 def main():
     install_crash_logging()
     _wait_for_old_copy()
     if port_in_use(PORT):
         log(f"already running (port {PORT} is in use) - not starting a second copy")
         say(f"The DeskBoard is already running. Use 'Stop Dashboard.bat' first if you want to restart it.")
+        if FROZEN and "--autostart" not in sys.argv and "--after" not in sys.argv:
+            message_box("The DeskBoard is already running - look for its icon by the clock (bottom right).")
         return
     (HERE / "dashboard.pid").write_text(str(os.getpid()), encoding="utf-8")
     app = web.Application(middlewares=[remote_guard, host_origin_guard, lan_guard, auth], client_max_size=8 * 1024 * 1024)  # signatures can be a few MB
@@ -4805,6 +4967,7 @@ def main():
             log(f"[remote] couldn't start Remote mode ({exc})")
     else:
         log("[remote] Tailscale not running - Remote mode off")
+    start_tray()
     web.run_app(app, sock=socks, print=None)
 
 
