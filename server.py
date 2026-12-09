@@ -41,7 +41,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.1.2"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.1.3"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -4452,7 +4452,8 @@ async def status_loop():
 # TheDeskBoard.zip, checks GitHub's sha256 fingerprint, backs up the current app files and swaps them in, then
 # restarts. Only the app's own files are replaced - settings, keys, logins, to-dos and logs are never touched.
 UPDATE_FILES = ("server.py", "dashboard.html", "sw.js", "requirements.txt", "icon-192.png", "icon-512.png",
-                "Start Dashboard.bat", "Start Hidden.vbs", "Stop Dashboard.bat", "Enable Autostart.vbs", "Disable Autostart.vbs")
+                "Start Dashboard.bat", "Start Hidden.vbs", "Stop Dashboard.bat", "Enable Autostart.vbs", "Disable Autostart.vbs",
+                "Setup.bat")
 UPDATE_ASSET = "TheDeskBoard.zip"
 UPDATE_LOG = HERE / "update.json"   # what the last update replaced (for "Go back")
 UPD = {"latest": None, "notes": "", "url": None, "digest": None, "page": None, "checked": 0.0, "error": None, "busy": None}

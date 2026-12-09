@@ -59,18 +59,31 @@ Ping, jitter and drops for the last 5 minutes, live speed, today's data, an on-d
 
 ## Setup
 
-1. **Download** it: [**TheDeskBoard.zip**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard.zip)
-   (always the newest version), or **Code → Download ZIP** at the top of this page. Unzip it somewhere simple, e.g. `C:\DeskBoard`.
-   Windows only (the laptop side); the phone just needs Chrome and USB debugging.
-2. **Python**: if `python --version` doesn't work in Command Prompt, run
+You need a **Windows** laptop, an **Android** phone with Chrome, and a USB cable that carries data (not a charge-only one).
+
+1. **Download** [**TheDeskBoard.zip**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard.zip)
+   and unzip it somewhere simple (right-click → **Extract All**), e.g. `C:\DeskBoard`.
+2. Double-click **Setup.bat**. It installs Python if you don't have it, downloads Google's Android tools (adb),
+   installs the Python packages, then tells you what to do on the phone and waits for it.
+   If Windows says *"Windows protected your PC"*, click **More info → Run anyway** (you can open Setup.bat in
+   Notepad first to read exactly what it does).
+3. **On the phone**, as Setup shows you: Settings → About phone → tap **Build number** 7 times, then in
+   Developer options turn on **USB debugging** and **Stay awake**. Plug it in and tap **Allow**.
+   Android only lets *you* do this step - no program can switch it on for you.
+
+Setup then starts the dashboard (it opens on the phone by itself) and offers to start it automatically with Windows.
+On the phone, use Chrome's menu → **Install app** so it opens full screen.
+
+<details><summary>Setting it up by hand instead</summary>
+
+1. **Python**: if `python --version` doesn't work in Command Prompt, run
    `winget install Python.Python.3.12`, then reopen Command Prompt.
-3. **adb**: download "SDK Platform-Tools for Windows" from Google's Android developer site and unzip it
+2. **adb**: download "SDK Platform-Tools for Windows" from Google's Android developer site and unzip it
    so you have `C:\DeskBoard\platform-tools\adb.exe`.
-4. **Phone**: turn on Developer options (Settings → About phone → tap *Build number* 7 times), then turn
-   on **USB debugging** and **Stay awake**. Plug the phone in and allow the USB debugging prompt.
-5. **Start it**: double-click **Start Dashboard.bat**. The first time it installs the Python packages.
-   The dashboard then opens on the phone by itself.
-6. On the phone, use Chrome's menu → **Install app** so it opens full screen without the browser bar.
+3. **Phone**: USB debugging and Stay awake on (see above), plug in, allow the prompt.
+4. Double-click **Start Dashboard.bat**. The first time it installs the Python packages.
+
+</details>
 
 Day to day:
 
