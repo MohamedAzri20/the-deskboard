@@ -168,6 +168,20 @@
   .controls .ib { width: 38px; height: 38px; display: none; }
   #music.sp-on .controls .ib { display: grid; }
   #music.sp-on .controls { gap: 14px; }
+  /* half-height music card (Arrange cards): art fills the height, controls sit to the right of the title */
+  #music.half { gap: 12px; padding: 12px 14px; }
+  #music.half .art { width: auto; height: 100%; aspect-ratio: 1; align-self: stretch; font-size: 30px; border-radius: 12px; }
+  #music.half .mright { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto 1fr; column-gap: 12px; }
+  #music.half .mhead { grid-column: 1 / -1; }
+  #music.half .spx .ib { width: 28px; height: 28px; }
+  #music.half #mTitle { grid-column: 1; font-size: 16px; margin-top: 2px; -webkit-line-clamp: 1; }
+  #music.half #mArtist { grid-column: 1; font-size: 12.5px; margin-top: 1px; }
+  #music.half .prog { grid-column: 1; grid-row: 4; align-self: end; margin-top: 4px; }
+  #music.half #mTimes { font-size: 10px; margin-top: 2px; }
+  #music.half .controls { grid-column: 2; grid-row: 2 / 5; align-self: end; gap: 8px; margin: 0; }
+  #music.half .controls button { width: 36px; height: 36px; }
+  #music.half #mPlay { width: 46px; height: 46px; }
+  #music.half .controls .ib { display: none !important; }
   .plrow { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 13px; background: var(--card2); }
   .plrow .pi { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; color: #0a0c12; flex: none; }
   .plrow .pn { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -213,7 +227,7 @@
   .ctl { display: grid; grid-template-columns: 1.05fr 1fr 1.35fr; gap: 10px; }
   #volCard { display: flex; flex-direction: column; }
 
-  #volState { font-size: 12.5px; color: var(--dim); margin-top: auto; min-height: 16px; padding-top: 6px; }
+  #volState { font-size: 12.5px; color: var(--dim); margin-top: auto; min-height: 16px; padding-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 36px; background: transparent; margin-top: auto; }
   input[type=range]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px;
     background: linear-gradient(90deg, var(--accent) var(--p, 50%), rgba(255,255,255,.1) var(--p, 50%)); }
@@ -503,6 +517,9 @@
   .stBar > i { position: absolute; left: 50%; width: 0; transition: none; }
   .stBtns { display: flex; gap: 8px; width: 100%; }
   .stBtns .btn { flex: 1; height: 38px; }
+  #stMode.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+  #steerView.touch #wheel { touch-action: none; cursor: grab; }
+  #steerView.touch #stCenter, #steerView.touch #stInvert { display: none; }
   #stGo.on { background: color-mix(in srgb, var(--ok) 25%, transparent); border-color: var(--ok); color: #bff5dc; }
   #stInvert.on { border-color: var(--warn); color: #ffd27a; }
 
@@ -627,7 +644,11 @@
   #arrTop .btn { height: 32px; padding: 0 14px; font-size: 13px; }
   .arrBar { display: none; }
   body.arranging .page.arr .card .arrBar { display: flex; position: absolute; inset: 0; z-index: 6; align-items: center; justify-content: center;
-    flex-wrap: wrap; gap: 6px; padding: 8px; background: rgba(7,8,12,.72); border: 2px dashed color-mix(in srgb, var(--accent) 70%, transparent); border-radius: inherit; }
+    flex-wrap: wrap; gap: 6px; padding: 8px; background: rgba(7,8,12,.88); border: 2px dashed color-mix(in srgb, var(--accent) 70%, transparent); border-radius: inherit; }
+  body.arranging .page.arr #music > .arrBar { position: absolute; }   /* #music lifts its children with position: relative */
+  .card.half .arrBar small { display: none; }
+  .card.half .arrBar { gap: 4px; padding: 6px; }
+  .card.half .arrBar button { width: 30px; height: 28px; font-size: 14px; }
   .arrBar b { flex: 1 1 100%; text-align: center; font-size: 13px; color: var(--text); }
   .arrBar small { flex: 1 1 100%; text-align: center; color: var(--dim); font-size: 11.5px; margin-top: -4px; }
   #arrTop.bad #arrName { color: #ff9a9a; }
@@ -1072,6 +1093,7 @@
             <button type="button" class="btn" id="stGo">&#9654; Start</button>
             <button type="button" class="btn" id="stCenter">Center</button>
             <button type="button" class="btn" id="stInvert">Invert</button>
+            <button type="button" class="btn" id="stMode">&#9995; Touch</button>
             <button type="button" class="btn" id="stKeys">&#9000; Keys</button>
           </div>
         </div>
@@ -1593,7 +1615,7 @@
     tools.classList.remove("show-steer", "show-procs", "show-timer", "show-net", "show-play", "show-gh", "show-peek");
     if (name !== "peek") pkStop();
     if (name) tools.classList.add("show-" + name);
-    if (name !== "steer") stopSteering();
+    if (name !== "steer") stopSteering(); else checkMotionSoon();
     if (name === "procs") startProcs(); else stopProcs();
     if (name === "timer") tRender();
     document.body.classList.toggle("timerOpen", name === "timer");
@@ -1631,8 +1653,19 @@
     steerOn = false; $("stGo").classList.remove("on"); $("stGo").innerHTML = "&#9654; Start"; $("steerView").classList.remove("live");
     document.body.classList.remove("driving");
   }
+  // Tilt needs the motion sensor. Phone browsers only give it to "secure" pages: the cable link
+  // (localhost) counts, a plain http://192.168... Wi-Fi link does not. iPhones also ask for permission once.
+  var motionBlocked = !window.isSecureContext || typeof DeviceMotionEvent === "undefined";
+  function askMotion() {
+    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+      DeviceMotionEvent.requestPermission().then(function (r) {
+        if (r !== "granted" && !touchSteer) { setTouchSteer(true, "auto"); toast("Tilt isn't allowed here - using touch steering"); }
+      }).catch(function () {});
+    }
+  }
   function startSteering() {
-    if (!gotMotion) { toast("No motion sensor readings yet - hold the phone upright"); }
+    if (!touchSteer) askMotion();
+    if (!touchSteer && !gotMotion) { toast("No motion sensor readings yet - hold the phone upright"); }
     if (smoothA != null) steerZero = smoothA;  // whatever angle you're holding now = straight ahead
     steerOn = true; $("stGo").classList.add("on"); $("stGo").innerHTML = "&#9632; Stop"; $("steerView").classList.add("live");
     document.body.classList.add("driving");
@@ -1673,6 +1706,7 @@
       if (side !== 0 && lastSide !== 0 && side !== lastSide) navigator.vibrate(18);
       if (side !== 0) lastSide = side;
     }
+    if (touchSteer) return;   // touch steering is in charge
     wheelArgs = [flat, rel, v];   // draw the newest reading, at most once per screen frame
     if (tools.classList.contains("show-steer") && !wheelQueued) {
       wheelQueued = true;
@@ -1684,6 +1718,53 @@
     }
   });
   var wheelQueued = false, wheelArgs = [false, 0, 0];
+
+  // ---------- touch steering: works on ANY phone (no motion sensor needed)
+  // Switches on by itself when tilt can't work (plain Wi-Fi link, iPhone without permission, no sensor).
+  // Drag left/right on the wheel; let go and it centres.
+  var touchSteer = motionBlocked || sget("dd_touch") === "1", tsPtr = null, tsX = 0, tsV = 0;
+  function setTouchSteer(on, why) {
+    touchSteer = on; $("steerView").classList.toggle("touch", on); $("stMode").classList.toggle("on", on);
+    if (why !== "auto") sset("dd_touch", on ? "1" : "0");
+    if (on) { wheelArgs = [false, 0, 0]; drawWheel(false, 0, 0); }
+    $("stHint").textContent = on ? "Touch steering: drag left or right on the wheel - let go to centre" : "Hold the phone upright, like a steering wheel, then Start";
+    $("stHint").classList.remove("warn");
+  }
+  function touchSend(v) {
+    tsV = v; drawWheel(false, v * 90, v);
+    if (!steerOn) return;
+    var now = Date.now();
+    if (now - lastSend > 33 || Math.abs(v - lastV) > 0.05 || v === 0) { wsSend({ t: "steer", v: Math.round(v * 100) / 100, g: lastSend ? now - lastSend : 0 }); lastSend = now; lastV = v; }
+  }
+  $("wheel").addEventListener("pointerdown", function (e) {
+    if (!touchSteer || tsPtr != null) return;
+    e.preventDefault(); tsPtr = e.pointerId; tsX = e.clientX;
+    try { this.setPointerCapture(e.pointerId); } catch (x) {}
+    if (!steerOn) startSteering();
+  });
+  $("wheel").addEventListener("pointermove", function (e) {
+    if (e.pointerId !== tsPtr) return;
+    // full lock after dragging about a third of the wheel's width; Sensitivity makes it shorter/longer
+    var full = this.getBoundingClientRect().width * (0.6 - sensLvl * 0.04);
+    touchSend(Math.max(-1, Math.min(1, (e.clientX - tsX) / full)));
+  });
+  function touchEnd(e) { if (e.pointerId !== tsPtr) return; tsPtr = null; touchSend(0); }
+  $("wheel").addEventListener("pointerup", touchEnd);
+  $("wheel").addEventListener("pointercancel", touchEnd);
+  $("stMode").addEventListener("click", function () {
+    flash(this);
+    if (touchSteer && motionBlocked) { toast("Tilt needs the cable connection - touch steering works everywhere"); return; }
+    setTouchSteer(!touchSteer);
+  });
+  // tilt allowed but nothing arrives (phone without a motion sensor): fall back to touch
+  var motionCheck = null;
+  function checkMotionSoon() {
+    clearTimeout(motionCheck);
+    motionCheck = setTimeout(function () {
+      if (!gotMotion && !touchSteer && tools.classList.contains("show-steer")) { setTouchSteer(true, "auto"); toast("No tilt sensor readings - switched to touch steering"); }
+    }, 2500);
+  }
+  setTouchSteer(touchSteer, "auto");
   function drawWheel(flat, rel, v) {
     {
       $("wheel").style.transform = "rotate(" + (flat ? 0 : Math.max(-90, Math.min(90, rel))).toFixed(1) + "deg)";
@@ -1691,6 +1772,7 @@
       $("stDeg").textContent = (flat ? 0 : Math.round(rel)) + "°";
       var f = $("stFill"); f.style.width = (Math.abs(v) * 50) + "%"; f.style.left = v < 0 ? (50 - Math.abs(v) * 50) + "%" : "50%";
       var hint = $("stHint");
+      if (touchSteer) return;
       hint.textContent = flat ? "Lift the phone upright - it can't sense turning while flat" : (steerOn ? "Driving - turn clockwise to steer right" : "Hold the phone upright, like a steering wheel, then Start");
       hint.classList.toggle("warn", flat);
     }
@@ -1718,7 +1800,8 @@
     function down(e) {
       e.preventDefault(); if (isDown) return; isDown = true; b.classList.add("down");
       // touching a pedal = you're driving: start tilt-steering too (it used to need the Start button first)
-      if (!steerOn && gotMotion && k !== "respawn") { startSteering(); toast("Steering on - the angle you hold now is straight"); }
+      if (!gotMotion && !touchSteer) askMotion();   // iPhone: the first touch asks for motion access
+      if (!steerOn && (gotMotion || touchSteer) && k !== "respawn") { startSteering(); toast("Steering on - the angle you hold now is straight"); }
       if (analog && padMode) {
         val = fromY(e); show(val); sendVal(true);
         keepAlive = setInterval(function () { sendVal(true); }, 400);
@@ -1927,7 +2010,7 @@
   $("timerChip").addEventListener("click", function () { goPage("tools"); openTool("timer"); });
 
   // ---------- Focus mode: the laptop mutes your picked apps while the timer runs (server undoes it when it ends)
-  var focusLive = { active: false, until: 0 }, focusSent = null, fcPick = null, fcNotif = true;
+  var focusLive = { active: false, until: 0 }, focusSig = "", focusSent = null, fcPick = null, fcNotif = true;
   function focusWanted() {
     if (!SET || !SET.focus_on || !T.running) return 0;
     if (T.mode === "pomo" && T.phase !== "focus") return 0;
@@ -2596,8 +2679,19 @@
   var GRID_START = { home: [["music", 7, 2], ["notifs", 5, 2]],
     today: [["calCard", 4, 2], ["todoCard", 4, 2], ["relCard", 4, 1], ["fxCard", 2, 1], ["siteCard", 2, 1]],
     ctl: [["volCard", 4, 2], ["sysCard", 3, 2], ["appsCard", 5, 2]] };
+  // Smallest size each card still looks right at (from screenshots of every size): [min width at full height,
+  // min width at half height]. 0 = needs full height (the calendar month can't fit in half a screen).
+  var GRID_MIN = { music: [6, 7], notifs: [4, 4], calCard: [4, 0], todoCard: [3, 3], relCard: [4, 4], fxCard: [2, 2], siteCard: [2, 2],
+    volCard: [4, 5], sysCard: [3, 4], appsCard: [5, 5] };
+  function gridMin(id, h) { var m = GRID_MIN[id] || [2, 2]; return h === 1 ? m[1] : m[0]; }
+  function gridFix(rows) {   // bring an older saved layout up to the minimums (half height not allowed -> full)
+    return rows.map(function (r) {
+      var h = r[2] === 1 && gridMin(r[0], 1) ? 1 : 2;
+      return [r[0], Math.min(12, Math.max(r[1], gridMin(r[0], h))), h];
+    });
+  }
   var ARR = null;   // {page, rows} while arranging
-  function gridRows(page) { return ARR && ARR.page === page ? ARR.rows : (SET && SET.grid && SET.grid[page]) || null; }
+  function gridRows(page) { return ARR && ARR.page === page ? ARR.rows : (SET && SET.grid && SET.grid[page] ? gridFix(SET.grid[page]) : null); }
   function applyGrid() {
     Object.keys(GRID_PAGES).forEach(function (page) {
       var sec = pages.querySelector(".page." + page), rows = gridRows(page);
@@ -2608,6 +2702,7 @@
         var r = rows && rows.filter(function (x) { return x[0] === (id === "gameCard" ? "notifs" : id); })[0];
         if (r) { el.style.setProperty("--w", r[1]); el.style.setProperty("--h", r[2]); el.style.setProperty("--o", rows.indexOf(r)); }
         else { el.style.removeProperty("--w"); el.style.removeProperty("--h"); el.style.removeProperty("--o"); }
+        el.classList.toggle("half", !!r && r[2] === 1);
       });
     });
     if (ARR) arrBars();
@@ -2638,9 +2733,9 @@
       bar.innerHTML = '<b>' + esc((ST_NAMES[id] || ["", id])[1]) + '</b><small>' + r[1] + '/12 wide · ' + (r[2] === 2 ? "full" : "half") + ' height</small>' +
         '<button type="button" data-a="l" aria-label="Move earlier"' + (i === 0 ? " disabled" : "") + '>&#9664;</button>' +
         '<button type="button" data-a="r" aria-label="Move later"' + (i === ARR.rows.length - 1 ? " disabled" : "") + '>&#9654;</button>' +
-        '<button type="button" data-a="n" aria-label="Narrower"' + (r[1] <= 2 ? " disabled" : "") + '>&minus;</button>' +
+        '<button type="button" data-a="n" aria-label="Narrower"' + (r[1] <= gridMin(id, r[2]) ? " disabled" : "") + '>&minus;</button>' +
         '<button type="button" data-a="w" aria-label="Wider"' + (r[1] >= 12 ? " disabled" : "") + '>+</button>' +
-        '<button type="button" data-a="h" aria-label="Full or half height">&#8597;</button>';
+        '<button type="button" data-a="h" aria-label="Full or half height"' + (r[2] === 2 && !gridMin(id, 1) ? " disabled" : "") + '>&#8597;</button>';
       bar.dataset.id = id;
     });
   }
@@ -2650,14 +2745,17 @@
     var id = b.parentElement.dataset.id, rows = ARR.rows, i = rows.map(function (r) { return r[0]; }).indexOf(id), r = rows[i];
     if (b.dataset.a === "l" && i > 0) { rows.splice(i, 1); rows.splice(i - 1, 0, r); }
     if (b.dataset.a === "r" && i < rows.length - 1) { rows.splice(i, 1); rows.splice(i + 1, 0, r); }
-    if (b.dataset.a === "n") r[1] = Math.max(2, r[1] - 1);
+    if (b.dataset.a === "n") r[1] = Math.max(gridMin(id, r[2]), r[1] - 1);
     if (b.dataset.a === "w") r[1] = Math.min(12, r[1] + 1);
-    if (b.dataset.a === "h") r[2] = r[2] === 2 ? 1 : 2;
+    if (b.dataset.a === "h") {
+      if (r[2] === 2 && !gridMin(id, 1)) toast((ST_NAMES[id] || ["", "This card"])[1] + " needs the full height");
+      else { r[2] = r[2] === 2 ? 1 : 2; r[1] = Math.max(r[1], gridMin(id, r[2])); }   // half height may need a bit more width
+    }
     applyGrid();
   }, true);
   function arrangeStart(page) {
     var cur = SET.grid && SET.grid[page];
-    ARR = { page: page, rows: JSON.parse(JSON.stringify(cur || GRID_START[page])) };
+    ARR = { page: page, rows: gridFix(JSON.parse(JSON.stringify(cur || GRID_START[page]))) };
     $("setSheet").classList.remove("show");
     goPage(page, false);
     var sec = pages.querySelector(".page." + page); sec.classList.add("arr");
@@ -3342,14 +3440,17 @@
     $("music").classList.toggle("sp-on", !!spOn);
     if (spOn && Date.now() > spHoldUntil) paintSpotify(spState);
 
-    if (s.focus) { var fsg = JSON.stringify(s.focus); if (fsg !== focusLive._sig) { focusLive = s.focus; focusLive._sig = fsg; focusPaint(); notifSig = ""; } }
+    // compare against a separate string: writing the signature INTO s.focus made it stringify itself, doubling
+    // every update (hundreds of MB after ~15 s -> the page froze / crashed)
+    if (s.focus) { var fsg = JSON.stringify(s.focus); if (fsg !== focusSig) { focusSig = fsg; focusLive = JSON.parse(fsg); focusPaint(); notifSig = ""; } }
     renderNotifs(s.notifications || [], st.notifications);
 
     // controls page
     var v = s.volume;
     if (v) {
       if (Date.now() > volHoldUntil) { slider.value = v.level; paintSlider(v.level); $("volNum").textContent = v.level + "%"; }
-      $("volState").textContent = v.muted ? "Muted" : " ";
+      // which device the slider changes (follows Windows: speakers, headphones, Bluetooth...)
+      $("volState").textContent = [v.muted ? "Muted" : "", v.device || ""].filter(Boolean).join(" \u00B7 ") || "\u00A0";
       $("volCard").classList.toggle("muted", v.muted); $("muteBtn").classList.toggle("on", v.muted);
       slider.disabled = false;
     } else {
@@ -3481,7 +3582,7 @@
       r.querySelector(".mxMute").textContent = r.classList.contains("muted") ? "\uD83D\uDD07" : "\uD83D\uDD0A";
     });
     Array.prototype.slice.call(box.children).forEach(function (r) { if (!seen[r.dataset.id]) r.remove(); });
-    $("mixNote").textContent = apps.length ? "Apps show up here while they have sound open. Same as Windows' volume mixer." : "No app has sound open right now.";
+    $("mixNote").textContent = apps.length ? "Each app's own level, like Windows' volume mixer. The main laptop volume is the big slider on the Sound card." : "No app has sound open right now.";
   }
   function mixPoll() {
     fetch(api("/api/mixer"), { headers: { "X-Key": key }, cache: "no-store" }).then(function (r) { return r.json(); })

@@ -3,7 +3,7 @@
 Turn an old Android phone into a desk dashboard and remote control for your Windows laptop.
 
 The laptop runs a small Python server. The phone shows a full-screen web app over USB or Wi-Fi, with
-live stats, music, notifications, laptop controls, a touchpad and a tilt steering wheel for racing games.
+live stats, music, notifications, laptop controls, a touchpad and a steering wheel for racing games.
 
 ![Home](docs/home.jpg)
 
@@ -15,7 +15,7 @@ live stats, music, notifications, laptop controls, a touchpad and a tilt steerin
 | --- | --- |
 | **Home** | Clock, date, weather, optional second clock, CPU / GPU / RAM / battery / network chips, music with album art, Windows notifications (clear one or all). While a game runs, the notifications card turns into **Game mode** (session time, CPU / GPU load and temps, RAM, ping), and the phone offers to switch to it (5 s countdown with Stay, back to where you were when you quit). |
 | **Today** | Calendar with leave days and reminders (they pop up on the phone at their time), to-do list, upcoming episodes of every show you watch or have on your Trakt watchlist (posters, tap for details), a daily currency rate, up/down status for your websites, and optional Sri Lanka / US public holidays (pink / blue). |
-| **Controls** | Volume, brightness, volume per app (like Windows' mixer), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
+| **Controls** | Laptop volume (follows whatever Windows plays on: speakers, headphones, Bluetooth), brightness, volume per app (like Windows' mixer), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
 | **Touchpad** | Touchpad and keyboard for the laptop. |
 | **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch with **Focus mode** (mutes the apps you pick while it runs), Settings. |
 
@@ -37,7 +37,10 @@ Tap the stats in the top bar, then a box, to see CPU, GPU, RAM, temperatures, pi
 last 10 minutes, 30 minutes or 2 hours. Touch the chart for exact values.
 
 ### Steering wheel
-Tilt the phone like a wheel (uses the accelerometer, so no gyroscope needed). WASD + Space by default,
+Tilt the phone like a wheel (uses the accelerometer, so no gyroscope needed), or use **touch steering**:
+drag left or right on the wheel and let go to centre. Phone browsers only allow tilt over the USB link, so on
+Wi-Fi, on an iPhone or on a phone without a tilt sensor the wheel switches to touch steering by itself
+(the ✋ Touch button switches by hand). WASD + Space by default,
 keys changeable on the phone, sensitivity and response settings, Respawn button. Optional analog
 **Controller mode** (a virtual Xbox controller through ViGEmBus / `vgamepad`).
 
@@ -56,8 +59,8 @@ Ping, jitter and drops for the last 5 minutes, live speed, today's data, an on-d
 
 ## Setup
 
-1. **Download** it: **Code → Download ZIP** at the top of this page (or a tagged version from
-   [Releases](../../releases)). Unzip it somewhere simple, e.g. `C:\DeskBoard`.
+1. **Download** it: [**TheDeskBoard.zip**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard.zip)
+   (always the newest version), or **Code → Download ZIP** at the top of this page. Unzip it somewhere simple, e.g. `C:\DeskBoard`.
    Windows only (the laptop side); the phone just needs Chrome and USB debugging.
 2. **Python**: if `python --version` doesn't work in Command Prompt, run
    `winget install Python.Python.3.12`, then reopen Command Prompt.

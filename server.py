@@ -866,10 +866,36 @@ async def audio_async(fn, *args):
     return await asyncio.get_running_loop().run_in_executor(_audio_pool(), _audio_job, fn, *args)
 
 
+_SPK = {"enum": None, "id": None, "name": "", "checked": 0.0}
+
+
 def _endpoint():
+    """Volume control of the CURRENT default output (speakers, headphones, Bluetooth, HDMI...).
+    Re-checked every second: before, the device found at start-up was kept, so after switching to
+    headphones the slider kept changing the laptop speakers instead of what you were hearing."""
     global _speakers
-    if _speakers is None:
-        _speakers = AudioUtilities.GetSpeakers()
+    now = time.monotonic()
+    if _speakers is None or now - _SPK["checked"] > 1.0:
+        import comtypes
+        if _SPK["enum"] is None:
+            try:
+                from pycaw.pycaw import IMMDeviceEnumerator
+            except ImportError:
+                from pycaw.api.mmdeviceapi import IMMDeviceEnumerator
+            _SPK["enum"] = comtypes.CoCreateInstance(comtypes.GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"),
+                                                     IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+        dev = _SPK["enum"].GetDefaultAudioEndpoint(0, 1)  # eRender, eMultimedia = what Windows plays sound on
+        dev_id = dev.GetId()
+        _SPK["checked"] = now
+        if _speakers is None or dev_id != _SPK["id"]:
+            _speakers = AudioUtilities.CreateDevice(dev)
+            try:
+                name = str(_speakers.FriendlyName or "")
+            except Exception:
+                name = ""
+            if _SPK["id"] is not None:
+                log(f"[volume] sound now plays on: {name or 'another device'}")
+            _SPK["id"], _SPK["name"] = dev_id, name
     return _speakers.EndpointVolume
 
 
@@ -880,15 +906,21 @@ def read_volume():
     global _speakers
     try:
         ep = _endpoint()
-        return {"level": round(ep.GetMasterVolumeLevelScalar() * 100), "muted": bool(ep.GetMute())}
+        return {"level": round(ep.GetMasterVolumeLevelScalar() * 100), "muted": bool(ep.GetMute()), "device": _SPK["name"]}
     except Exception:
-        _speakers = None  # default device changed (e.g. headphones) - reconnect next time
+        _speakers = None  # device unplugged mid-read - reconnect next time
         return None
 
 
 @on_audio_thread
 def set_volume(level=None, mute=None):
-    ep = _endpoint()
+    global _speakers
+    try:
+        ep = _endpoint()
+        ep.GetMute()   # still alive?
+    except Exception:
+        _speakers = None   # that device went away - use whatever Windows plays on now
+        ep = _endpoint()
     if level is not None:
         ep.SetMasterVolumeLevelScalar(max(0.0, min(1.0, level / 100)), None)
     if mute is not None:
@@ -945,13 +977,9 @@ def mixer_list():
         a["vol"] = max(a["vol"], level)
         a["muted"] = a["muted"] and muted
         a["active"] = a["active"] or active
-    out = sorted(apps.values(), key=lambda a: (not a["active"], a["id"] == "_system", a["name"].lower()))
-    # First row = the laptop's main volume (everything). "Windows alert sounds" is only beeps and dings.
-    master = read_volume()
-    if master:
-        out.insert(0, {"id": "_master", "name": "Laptop volume", "vol": master["level"],
-                       "muted": master["muted"], "active": True, "master": True})
-    return out
+    # Only the apps here - the main laptop volume is the big slider on the Sound card.
+    # "Windows alert sounds" is only beeps and dings.
+    return sorted(apps.values(), key=lambda a: (not a["active"], a["id"] == "_system", a["name"].lower()))
 
 
 @on_audio_thread
