@@ -120,7 +120,22 @@
     scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior: contain; }
   #pages::-webkit-scrollbar { display: none; }
   .page { flex: 0 0 100%; min-width: 0; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; padding: 0 1px; }
-  #dots { flex: none; display: flex; justify-content: center; gap: 7px; height: 8px; }
+  /* line icons (Lucide) - colour follows the text */
+  .ic { width: 1.15em; height: 1.15em; vertical-align: -0.2em; fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.ic, .btn svg.ic { fill: none !important; stroke: currentColor; }
+  .btn svg.ic { width: 1.15em; height: 1.15em; }
+  .toolCard .ti .ic { width: 1em; height: 1em; stroke-width: 1.6; vertical-align: 0; }
+  .sRow .si .ic { width: 20px; height: 20px; vertical-align: -4px; opacity: .85; }
+  #art .ic { width: 40%; height: 40%; stroke-width: 1.4; opacity: .7; }
+  .arrBar button .ic { width: 16px; height: 16px; vertical-align: -3px; }
+  .tk .ic { width: 14px; height: 14px; stroke-width: 3; vertical-align: 0; }
+  b.cc { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 5px;
+    background: rgba(255,255,255,.12); color: var(--dim); vertical-align: 1px; }
+  #sBat.chg .v::after { content: ""; display: inline-block; width: .9em; height: .9em; margin-left: 3px; vertical-align: -1px; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z'/%3E%3C/svg%3E") center / contain no-repeat; }
+  /* page dots: a strip big enough for a finger - tap a dot, tap left/right of them, or swipe along it */
+  #dots { flex: none; display: flex; justify-content: center; align-items: center; gap: 7px; height: 26px; margin: -9px 0; position: relative; z-index: 3; touch-action: none; }
   #dots { cursor: pointer; }
   #dots i { width: 6px; height: 6px; border-radius: 3px; background: var(--faint); transition: all .3s; }
   #dots i.on { width: 18px; background: var(--dim); }
@@ -812,23 +827,71 @@
     .tp { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
     #toolMenu { grid-template-columns: 1fr; }
     .steer { grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; } .stMid { grid-column: 1 / span 2; grid-row: 1; min-height: 300px; }
-    .tpSide { flex-direction: row; flex-wrap: wrap; }
-    .tpSide .btn { flex: 1 1 30%; height: 48px; }
+    .tpSide { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 8px; }
+    .tpSide .row2 { grid-column: span 2; }
+    .tpSide .row2 .btn, .tpSide .btn { height: 48px; flex: none; }
+    #tpKbd { grid-column: span 4; }
     #pad { min-height: 300px; }
     .keys { grid-template-columns: repeat(4, 1fr); }
   }
 </style>
 </head>
 <body>
+<!-- Icons: Lucide v1.89.0 (https://lucide.dev). Their license, as it asks to be included:
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+- --
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></symbol><symbol id="i-alarm-clock" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8" /> <path d="M12 9v4l2 2" /> <path d="M5 3 2 6" /> <path d="m22 6-3-3" /> <path d="M6.38 18.7 4 21" /> <path d="M17.64 18.67 20 21" /></symbol><symbol id="i-banknote" viewBox="0 0 24 24"><rect width="20" height="12" x="2" y="6" rx="2" /> <circle cx="12" cy="12" r="2" /> <path d="M6 12h.01M18 12h.01" /></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0" /> <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></symbol><symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0" /> <path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742" /> <path d="m2 2 20 20" /> <path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05" /></symbol><symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol><symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol><symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol><symbol id="i-clapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956" /> <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z" /> <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /> <path d="m6.18 5.276 3.1 3.899" /></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 6v6l4 2" /></symbol><symbol id="i-corner-down-left" viewBox="0 0 24 24"><path d="M20 4v7a4 4 0 0 1-4 4H4" /> <path d="m9 10-5 5 5 5" /></symbol><symbol id="i-delete" viewBox="0 0 24 24"><path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z" /> <path d="m12 9 6 6" /> <path d="m18 9-6 6" /></symbol><symbol id="i-earth" viewBox="0 0 24 24"><path d="M21.54 15H17a2 2 0 0 0-2 2v4.54" /> <path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17" /> <path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05" /> <circle cx="12" cy="12" r="10" /></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" /></symbol><symbol id="i-gamepad" viewBox="0 0 24 24"><line x1="6" x2="10" y1="12" y2="12" /> <line x1="8" x2="8" y1="10" y2="14" /> <line x1="15" x2="15.01" y1="13" y2="13" /> <line x1="18" x2="18.01" y1="11" y2="11" /> <rect width="20" height="12" x="2" y="6" rx="2" /></symbol><symbol id="i-gamepad-2" viewBox="0 0 24 24"><line x1="6" x2="10" y1="11" y2="11" /> <line x1="8" x2="8" y1="9" y2="13" /> <line x1="15" x2="15.01" y1="12" y2="12" /> <line x1="18" x2="18.01" y1="10" y2="10" /> <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5" /></symbol><symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3" /> <circle cx="18" cy="6" r="3" /> <circle cx="6" cy="18" r="3" /></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /> <path d="M2 12h20" /></symbol><symbol id="i-hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" /> <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" /> <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" /> <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" /></symbol><symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol><symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M10 8h.01" /> <path d="M12 12h.01" /> <path d="M14 8h.01" /> <path d="M16 12h.01" /> <path d="M18 8h.01" /> <path d="M6 8h.01" /> <path d="M7 16h10" /> <path d="M8 12h.01" /> <rect width="20" height="16" x="2" y="4" rx="2" /></symbol><symbol id="i-laptop" viewBox="0 0 24 24"><path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z" /> <path d="M20.054 15.987H3.946" /></symbol><symbol id="i-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1" /> <rect width="7" height="5" x="14" y="3" rx="1" /> <rect width="7" height="9" x="14" y="12" rx="1" /> <rect width="7" height="5" x="3" y="16" rx="1" /></symbol><symbol id="i-layout-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1" /> <rect width="7" height="7" x="14" y="3" rx="1" /> <rect width="7" height="7" x="14" y="14" rx="1" /> <rect width="7" height="7" x="3" y="14" rx="1" /></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8" /> <path d="M13 12h8" /> <path d="M13 19h8" /> <path d="m3 17 2 2 4-4" /> <path d="m3 7 2 2 4-4" /></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol><symbol id="i-map-pin" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /> <circle cx="12" cy="10" r="3" /></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></symbol><symbol id="i-mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7" /> <path d="M12 6v4" /></symbol><symbol id="i-move-vertical" viewBox="0 0 24 24"><path d="M12 2v20" /> <path d="m8 18 4 4 4-4" /> <path d="m8 6 4-4 4 4" /></symbol><symbol id="i-music" viewBox="0 0 24 24"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19" /> <circle cx="18" cy="16" r="3" /> <circle cx="6" cy="19" r="3" /></symbol><symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /> <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /> <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /> <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /> <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol><symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10" /> <path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></symbol><symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol><symbol id="i-rocket" viewBox="0 0 24 24"><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" /> <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09" /> <path d="M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z" /> <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05" /></symbol><symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /> <circle cx="12" cy="12" r="3" /></symbol><symbol id="i-signal" viewBox="0 0 24 24"><path d="M2 20h.01" /> <path d="M7 20v-4" /> <path d="M12 20v-8" /> <path d="M17 20V8" /> <path d="M22 4v16" /></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></symbol><symbol id="i-square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /></symbol><symbol id="i-steering-wheel" viewBox="0 0 24 24"><path d="M10.07 11.483 2.341 9.412" /> <path d="M12 22v-8" /> <path d="m13.933 11.483 7.728-2.071" /> <circle cx="12" cy="12" r="10" /> <circle cx="12" cy="12" r="2" /></symbol><symbol id="i-thermometer" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0" /></symbol><symbol id="i-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2" /> <line x1="12" x2="15" y1="14" y2="11" /> <circle cx="12" cy="14" r="8" /></symbol><symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /></symbol><symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /> <path d="M16 9a5 5 0 0 1 0 6" /> <path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></symbol><symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01" /> <path d="M2 8.82a15 15 0 0 1 20 0" /> <path d="M5 12.859a10 10 0 0 1 14 0" /> <path d="M8.5 16.429a5 5 0 0 1 7 0" /></symbol><symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" /></symbol><symbol id="i-zap-off" viewBox="0 0 24 24"><path d="M10.768 5.111 13.44 2.44a1.5 1.5 0 0 1 2.474 1.561l-1.633 4.625" /> <path d="m18.889 13.232.672-.672A1.5 1.5 0 0 0 18.5 10h-2.844" /> <path d="m2 2 20 20" /> <path d="m7.94 7.94-3.5 3.499A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l5.5-5.5" /></symbol><symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /> <line x1="21" x2="16.65" y1="21" y2="16.65" /> <line x1="11" x2="11" y1="8" y2="14" /> <line x1="8" x2="14" y1="11" y2="11" /></symbol></svg>
   <div id="topbar">
     <div id="clockBox"><div id="clock" title="Tap for night clock">--:--</div>
       <button type="button" id="island" aria-live="polite"><span class="ii" id="islandI"></span><span class="it" id="islandT"></span><span class="iv" id="islandV"></span></button>
-      <div class="dates"><div class="dRow"><span id="date"></span><span id="wx" title="Tap for today's forecast"></span></div><div id="usTime" class="lay-hide" title="Second clock - change it in Settings &rsaquo; Look"><span>&#127760;</span><b id="usT">--:--</b><span class="z" id="usZ"></span><span class="wd" id="usD"></span></div></div>
+      <div class="dates"><div class="dRow"><span id="date"></span><span id="wx" title="Tap for today's forecast"></span></div><div id="usTime" class="lay-hide" title="Second clock - change it in Settings &rsaquo; Look"><span><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg></span><b id="usT">--:--</b><span class="z" id="usZ"></span><span class="wd" id="usD"></span></div></div>
     </div>
     <span id="micChip" title="Laptop mic is muted"><svg viewBox="0 0 24 24"><path d="M19 11h-2c0 .7-.1 1.3-.4 1.9l1.5 1.5c.6-1 .9-2.2.9-3.4zm-4 .2V5a3 3 0 0 0-5.9-.7zM4.3 3 3 4.3l6 6V11a3 3 0 0 0 4.2 2.7l1.6 1.6A5 5 0 0 1 7 11H5a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 3.2-1.2l3.5 3.5 1.3-1.3z"/></svg></span>
-    <span id="lockChip">&#128274; Locked</span>
-    <span id="sleepChip">&#128164; <span id="sleepChipT">Screen off</span></span>
-    <span id="timerChip">&#9201; <b id="timerChipT">0:00</b></span>
+    <span id="lockChip"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Locked</span>
+    <span id="sleepChip"><svg class="ic" aria-hidden="true"><use href="#i-moon"/></svg> <span id="sleepChipT">Screen off</span></span>
+    <span id="timerChip"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg> <b id="timerChipT">0:00</b></span>
     <div id="stats" title="Tap for details">
       <span class="stat" id="sCpu"><svg viewBox="0 0 24 24"><path d="M9 2v2H7a3 3 0 0 0-3 3v2H2v2h2v2H2v2h2v2a3 3 0 0 0 3 3h2v2h2v-2h2v2h2v-2h2a3 3 0 0 0 3-3v-2h2v-2h-2v-2h2V9h-2V7a3 3 0 0 0-3-3h-2V2h-2v2h-2V2zm-1 6h8v8H8z"/></svg><span class="v">--%</span><span class="t">--°</span></span>
       <span class="stat" id="sGpu"><svg viewBox="0 0 24 24"><path d="M2 6h18a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6v2h-2v-2H8v2H6v-2H4V8H2zm6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm8 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg><span class="v">--%</span><span class="t">--°</span></span>
@@ -845,7 +908,7 @@
     <section class="page home">
       <div class="card idle" id="music">
         <div class="bgart" id="bgArt"></div>
-        <div class="art" id="art">&#9835;</div>
+        <div class="art" id="art"><svg class="ic" aria-hidden="true"><use href="#i-music"/></svg></div>
         <div class="mright">
           <div class="mhead">
             <div class="label" id="mApp"><i></i><span>Now playing</span></div>
@@ -870,7 +933,7 @@
         </div>
       </div>
       <div class="card" id="gameCard">
-        <div class="nhead"><div class="label">&#127918; Game mode</div><span id="gmTime">0m</span></div>
+        <div class="nhead"><div class="label"><svg class="ic" aria-hidden="true"><use href="#i-gamepad-2"/></svg> Game mode</div><span id="gmTime">0m</span></div>
         <div id="gmName"></div>
         <div class="gmGrid">
           <div><svg class="ring" viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" class="rt"/><circle cx="22" cy="22" r="18" class="rv" id="rgCpu" style="stroke:#5b8cff"/></svg><p><span>CPU</span><b id="gmCpu">--</b><small id="gmCpuT">--°</small></p></div>
@@ -956,31 +1019,31 @@
 
     <!-- ======== TOUCHPAD ======== -->
     <section class="page tp">
-      <div class="card" id="pad"><div id="padLock"><b>&#128274; Touchpad locked</b><span>Tap to unlock</span></div>
+      <div class="card" id="pad"><div id="padLock"><b><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Touchpad locked</b><span>Tap to unlock</span></div>
         <div id="padConn"><i class="dot"></i><span>Connecting</span></div>
         <div class="padHint"><b>Touchpad</b><br>1 finger: move &middot; tap: click<br>2 fingers: scroll &middot; tap: right-click &middot; pinch: zoom</div>
         <div id="padDot"></div>
-        <div id="padLocked"><div><span id="padLockT">&#128274; Laptop is locked</span><br><span id="padLockS" style="color:var(--dim);font-size:12px">Sign in on the laptop - Windows blocks remote input on the lock screen</span></div></div>
+        <div id="padLocked"><div><span id="padLockT"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Laptop is locked</span><br><span id="padLockS" style="color:var(--dim);font-size:12px">Sign in on the laptop - Windows blocks remote input on the lock screen</span></div></div>
       </div>
       <div class="tpSide">
         <div class="row2"><button type="button" class="btn" id="tpLeft">Left</button><button type="button" class="btn" id="tpRight">Right</button></div>
-        <button type="button" class="btn" id="tpDrag">&#9995; Drag</button>
+        <button type="button" class="btn" id="tpDrag"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg> Drag</button>
         <button type="button" class="btn" id="tpSpeed">Speed 2&times;</button>
-        <button type="button" class="btn" id="tpKbd">&#9000;&#65039; Keyboard</button>
+        <button type="button" class="btn" id="tpKbd"><svg class="ic" aria-hidden="true"><use href="#i-keyboard"/></svg> Keyboard</button>
       </div>
     </section>
 
     <!-- ======== TOOLS: signature + steering wheel ======== -->
     <section class="page tools" id="tools">
       <div id="toolMenu">
-        <button type="button" class="toolCard" data-tool="steer"><span class="ti">&#127950;&#65039;</span><span class="tx"><b>Steering wheel</b><span>Hold the phone like a wheel to steer in games</span></span></button>
-        <button type="button" class="toolCard" data-tool="procs"><span class="ti">&#128202;</span><span class="tx"><b>Processes</b><span>See what's using your laptop and end frozen apps</span></span></button>
-        <button type="button" class="toolCard" data-tool="net"><span class="ti">&#127760;</span><span class="tx"><b>Internet</b><span>Ping, drops, today's data and speed test</span></span></button>
-        <button type="button" class="toolCard" data-tool="play"><span class="ti">&#127918;</span><span class="tx"><b>Now playing</b><span>Current game, play time and recent games</span></span></button>
-        <button type="button" class="toolCard" data-tool="gh"><span class="ti"><svg viewBox="0 0 16 16" width="38" height="38" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></span><span class="tx"><b>GitHub</b><span>Streak, contributions and recent repos</span></span></button>
-        <button type="button" class="toolCard" data-tool="peek"><span class="ti">&#128064;</span><span class="tx"><b>Peek</b><span>See the laptop screen (shows a notice on the laptop)</span></span></button>
-        <button type="button" class="toolCard" data-tool="timer"><span class="ti">&#9201;&#65039;</span><span class="tx"><b>Timer</b><span>Countdown, Pomodoro focus timer and stopwatch</span></span></button>
-        <button type="button" class="toolCard" id="setCard"><span class="ti">&#9881;&#65039;</span><span class="tx"><b>Settings</b><span>Pages, tools, cards, games, weather and look</span></span></button>
+        <button type="button" class="toolCard" data-tool="steer"><span class="ti"><svg class="ic" aria-hidden="true"><use href="#i-steering-wheel"/></svg></span><span class="tx"><b>Steering wheel</b><span>Hold the phone like a wheel to steer in games</span></span></button>
+        <button type="button" class="toolCard" data-tool="procs"><span class="ti"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg></span><span class="tx"><b>Processes</b><span>See what's using your laptop and end frozen apps</span></span></button>
+        <button type="button" class="toolCard" data-tool="net"><span class="ti"><svg class="ic" aria-hidden="true"><use href="#i-wifi"/></svg></span><span class="tx"><b>Internet</b><span>Ping, drops, today's data and speed test</span></span></button>
+        <button type="button" class="toolCard" data-tool="play"><span class="ti"><svg class="ic" aria-hidden="true"><use href="#i-gamepad-2"/></svg></span><span class="tx"><b>Now playing</b><span>Current game, play time and recent games</span></span></button>
+        <button type="button" class="toolCard" data-tool="gh"><span class="ti"><svg class="ic" aria-hidden="true"><use href="#i-git-branch"/></svg></span><span class="tx"><b>GitHub</b><span>Streak, contributions and recent repos</span></span></button>
+        <button type="button" class="toolCard" data-tool="peek"><span class="ti"><svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg></span><span class="tx"><b>Peek</b><span>See the laptop screen (shows a notice on the laptop)</span></span></button>
+        <button type="button" class="toolCard" data-tool="timer"><span class="ti"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg></span><span class="tx"><b>Timer</b><span>Countdown, Pomodoro focus timer and stopwatch</span></span></button>
+        <button type="button" class="toolCard" id="setCard"><span class="ti"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="tx"><b>Settings</b><span>Pages, tools, cards, games, weather and look</span></span></button>
       </div>
       <div class="toolView" id="procsView">
         <div class="vHead"><button type="button" class="btn backBtn" data-back>&larr; Back</button><b>Processes</b>
@@ -988,7 +1051,7 @@
         <div class="card" id="procList"><div class="empty">Loading&hellip;</div></div>
       </div>
       <div class="toolView" id="netView">
-        <div class="vHead"><button type="button" class="btn backBtn" data-back>&larr; Back</button><b>Internet</b><button type="button" class="btn ghRef" id="wfBtn">&#128246; Phone Wi-Fi</button><span id="nStatus" class="nPill"></span></div>
+        <div class="vHead"><button type="button" class="btn backBtn" data-back>&larr; Back</button><b>Internet</b><button type="button" class="btn ghRef" id="wfBtn"><svg class="ic" aria-hidden="true"><use href="#i-signal"/></svg> Phone Wi-Fi</button><span id="nStatus" class="nPill"></span></div>
         <div class="nGrid">
           <div class="card nLeft">
             <div class="nStats">
@@ -1021,7 +1084,7 @@
       </div>
       <div class="toolView" id="ghView">
         <div class="vHead"><button type="button" class="btn backBtn" data-back>&larr; Back</button><b>GitHub <span id="ghLogin" class="ghLogin"></span></b>
-          <button type="button" class="btn ghRef" id="ghRefresh">&#8635; Refresh</button></div>
+          <button type="button" class="btn ghRef" id="ghRefresh"><svg class="ic" aria-hidden="true"><use href="#i-refresh-cw"/></svg> Refresh</button></div>
         <div class="ghGrid" id="ghMain">
           <div class="card ghLeft">
             <div class="ghStats">
@@ -1039,7 +1102,7 @@
       </div>
       <div class="toolView" id="peekView">
         <div class="vHead"><button type="button" class="btn backBtn" data-back>&larr; Back</button><b>Peek</b><span id="pkWhen" class="ghLogin"></span>
-          <button type="button" class="btn ghRef" id="pkAuto">Auto: off</button><button type="button" class="btn ghRef" id="pkGo">&#8635; Refresh</button></div>
+          <button type="button" class="btn ghRef" id="pkAuto">Auto: off</button><button type="button" class="btn ghRef" id="pkGo"><svg class="ic" aria-hidden="true"><use href="#i-refresh-cw"/></svg> Refresh</button></div>
         <div class="card pkBox"><img id="pkImg" alt="Laptop screen"><div id="pkMsg">Tap Refresh to see the laptop screen.</div></div>
       </div>
       <div class="toolView" id="timerView">
@@ -1051,14 +1114,14 @@
           <div class="tRow" id="tPresets"><button type="button" class="btn" data-min="1">1 min</button><button type="button" class="btn" data-min="5">5 min</button><button type="button" class="btn" data-min="10">10 min</button><button type="button" class="btn" data-min="15">15 min</button><button type="button" class="btn" data-min="30">30 min</button><button type="button" class="btn" data-add="1">+1 min</button></div>
           <div class="tRow"><button type="button" class="btn tMain" id="tStart">Start</button><button type="button" class="btn" id="tLap">Lap</button><button type="button" class="btn" id="tReset">Reset</button></div>
           <div id="tLaps"></div>
-          <div class="tFocus" id="tFocus"><span class="tfTx">&#128277; Focus mode<small id="tfSub">Mute apps while the timer runs</small></span>
+          <div class="tFocus" id="tFocus"><span class="tfTx"><svg class="ic" aria-hidden="true"><use href="#i-bell-off"/></svg> Focus mode<small id="tfSub">Mute apps while the timer runs</small></span>
             <button type="button" class="btn" id="tfPick">Choose apps</button><button type="button" class="sw" id="tfSw" aria-label="Focus mode"></button></div>
         </div>
       </div>
       <div class="toolView steer" id="steerView">
         <div class="stCol">
           <button type="button" class="btn backBtn" data-back>&larr; Back</button>
-          <button type="button" class="btn respawn" id="pRespawn" data-pedal="respawn">&#10226; Respawn <small class="pk"></small></button>
+          <button type="button" class="btn respawn" id="pRespawn" data-pedal="respawn"><svg class="ic" aria-hidden="true"><use href="#i-rotate-ccw"/></svg> Respawn <small class="pk"></small></button>
           <button type="button" class="pedal hbrake unused" id="pHandbrake" data-pedal="handbrake">HANDBRAKE<small class="pk" data-pk="handbrake"></small></button>
           <button type="button" class="pedal" id="pBrake" data-pedal="brake"><i class="pf"></i><span class="pl">BRAKE</span><em class="pv">0</em><small class="pk" data-pk="brake"></small></button>
         </div>
@@ -1094,11 +1157,11 @@
           <div class="stSens"><span>Sensitivity</span><input type="range" id="stSens" min="1" max="10" step="1" value="5" aria-label="Steering sensitivity"><b id="stSensN">5</b></div>
           <div class="stAngle"><span id="stDeg">0&deg;</span><div class="bar stBar"><i id="stFill"></i></div></div>
           <div class="stBtns">
-            <button type="button" class="btn" id="stGo">&#9654; Start</button>
+            <button type="button" class="btn" id="stGo"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg> Start</button>
             <button type="button" class="btn" id="stCenter">Center</button>
             <button type="button" class="btn" id="stInvert">Invert</button>
-            <button type="button" class="btn" id="stMode">&#9995; Touch</button>
-            <button type="button" class="btn" id="stKeys">&#9000; Keys</button>
+            <button type="button" class="btn" id="stMode"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg> Touch</button>
+            <button type="button" class="btn" id="stKeys"><svg class="ic" aria-hidden="true"><use href="#i-keyboard"/></svg> Keys</button>
           </div>
         </div>
         <div class="stCol">
@@ -1129,7 +1192,7 @@
 
   <div id="setSheet">
     <div class="sheet">
-      <div class="stRail"><h3>&#9881;&#65039; Settings</h3>
+      <div class="stRail"><h3><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg> Settings</h3>
         <button type="button" data-s="pages" class="on">Pages</button><button type="button" data-s="tools">Tools</button><button type="button" data-s="cards">Cards</button>
         <button type="button" data-s="games">Games</button><button type="button" data-s="weather">Weather</button><button type="button" data-s="look">Look</button>
         <button type="button" data-s="today">Today</button><button type="button" data-s="screen">Screen</button><button type="button" data-s="alerts">Alerts</button><button type="button" data-s="allow">Laptop access</button><button type="button" data-s="updates" id="stRailUpd">Updates</button><button type="button" data-s="reset">Reset</button></div>
@@ -1221,21 +1284,21 @@
       <div id="keysRows"></div>
     </div>
   </div>
-  <div id="timesUp"><div><div style="font-size:64px">&#9200;</div><b id="tuText">Time's up</b><div style="color:var(--dim);margin-top:6px">Tap anywhere to dismiss</div></div></div>
+  <div id="timesUp"><div><div style="font-size:64px"><svg class="ic" aria-hidden="true"><use href="#i-alarm-clock"/></svg></div><b id="tuText">Time's up</b><div style="color:var(--dim);margin-top:6px">Tap anywhere to dismiss</div></div></div>
 
   <div id="kbdSheet">
     <div class="sheet" style="width:min(760px,100%)">
       <div class="sheetHead"><h3>Type on laptop</h3><button type="button" class="sheetX" id="kbdClose" aria-label="Close">&times;</button></div>
       <div class="kbdRow"><input id="kbdInput" type="text" enterkeyhint="send" autocomplete="off" autocapitalize="off" placeholder="Type here, then Send"><button type="button" id="kbdSend">Send</button></div>
       <div class="keys">
-        <button type="button" class="btn" data-key="backspace">&#9003; Back</button><button type="button" class="btn" data-key="enter">&#9166; Enter</button>
+        <button type="button" class="btn" data-key="backspace"><svg class="ic" aria-hidden="true"><use href="#i-delete"/></svg> Back</button><button type="button" class="btn" data-key="enter"><svg class="ic" aria-hidden="true"><use href="#i-corner-down-left"/></svg> Enter</button>
         <button type="button" class="btn" data-key="tab">Tab</button><button type="button" class="btn" data-key="esc">Esc</button>
         <button type="button" class="btn" data-key="left">&larr;</button><button type="button" class="btn" data-key="up">&uarr;</button>
         <button type="button" class="btn" data-key="down">&darr;</button><button type="button" class="btn" data-key="right">&rarr;</button>
         <button type="button" class="btn" data-key="copy">Copy</button><button type="button" class="btn" data-key="paste">Paste</button>
         <button type="button" class="btn" data-key="cut">Cut</button><button type="button" class="btn" data-key="undo">Undo</button>
         <button type="button" class="btn" data-key="selectall">Select all</button><button type="button" class="btn" data-key="delete">Del</button>
-        <button type="button" class="btn" data-key="alttab">Alt+Tab</button><button type="button" class="btn" data-key="win">&#8862; Win</button>
+        <button type="button" class="btn" data-key="alttab">Alt+Tab</button><button type="button" class="btn" data-key="win"><svg class="ic" aria-hidden="true"><use href="#i-layout-grid"/></svg> Win</button>
       </div>
     </div>
   </div>
@@ -1263,7 +1326,9 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var PLAY = "M8 5v14l11-7z", PAUSE = "M7 5h4v14H7zm6 0h4v14h-4z";
-  var APP_MODE = window.matchMedia("(display-mode: fullscreen)").matches || window.matchMedia("(display-mode: standalone)").matches;
+  // the phone app (TheDeskBoard.apk) adds "DeskBoardApp/<version>" to its browser name; it is always full screen
+  var NATIVE_APP = /DeskBoardApp\//.test(navigator.userAgent);
+  var APP_MODE = NATIVE_APP || window.matchMedia("(display-mode: fullscreen)").matches || window.matchMedia("(display-mode: standalone)").matches;
   var NIGHT_FROM = 23, NIGHT_TO = 6;   // automatic night clock between these hours
 
   function sget(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
@@ -1295,6 +1360,7 @@
       setTimeout(function () { if (img.isConnected) img.src = imgUrl(u) + "&r=" + tries; }, 2500 * tries);
     };
   }
+  function ic(n) { return '<svg class="ic" aria-hidden="true"><use href="#i-' + n + '"/></svg>'; }
   function flash(el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 
   // ---------- formatting
@@ -1460,10 +1526,31 @@
   briSlider.addEventListener("change", function () { briHoldUntil = Date.now() + 4000; briPending = +briSlider.value; if (!briT) briT = setTimeout(sendBri, 50); });
 
   // ---------- tap the page dots to jump between pages
-  $("dots").addEventListener("click", function (e) {
-    var i = Array.prototype.indexOf.call(dots, e.target); if (i < 0) return;
-    pages.scrollTo({ left: i * pages.clientWidth, behavior: "smooth" });
+  // (it's also the way off the Touchpad page, where the whole pad belongs to the laptop's mouse)
+  function goIndex(i) { var n = visPages().length; i = Math.max(0, Math.min(n - 1, i)); pages.scrollTo({ left: i * pages.clientWidth, behavior: "smooth" }); }
+  var dotX = null;
+  $("dots").addEventListener("touchstart", function (e) { dotX = e.touches[0].clientX; }, { passive: true });
+  $("dots").addEventListener("touchend", function (e) {
+    if (dotX == null) return;
+    var x = e.changedTouches[0].clientX, dx = x - dotX; dotX = null; e.preventDefault();
+    if (Math.abs(dx) > 30) { goIndex(currentPage() + (dx < 0 ? 1 : -1)); return; }   // swipe along the strip
+    var i = Array.prototype.indexOf.call(dots, e.target);
+    if (i >= 0) { goIndex(i); return; }
+    var r = $("dots").getBoundingClientRect(); goIndex(currentPage() + (x < r.left + r.width / 2 ? -1 : 1));   // tap left/right half
+  }, { passive: false });
+  $("dots").addEventListener("click", function (e) {   // mouse / desktop
+    var i = Array.prototype.indexOf.call(dots, e.target); if (i >= 0) goIndex(i);
   });
+  // Samsung's swipe-from-the-edge "Back" gesture fires easily while using the touchpad near the screen edge.
+  // Swallow Back inside the dashboard: close an open sheet if there is one, otherwise do nothing.
+  try {
+    history.pushState({ dd: 1 }, "");
+    window.addEventListener("popstate", function () {
+      history.pushState({ dd: 1 }, "");
+      var open = document.querySelector("#setSheet.show, #keysSheet.show, #kbdSheet.show, #mixSheet.show, #relSheet.show, #focusSheet.show, #daySheet.show");
+      if (open) open.classList.remove("show");
+    });
+  } catch (e) {}
 
   // ---------- live connection for touchpad + keyboard
   var ws = null, wsReady = false;
@@ -1476,7 +1563,7 @@
     try { ws = new WebSocket(wsBase + "/api/ws?push=1&key=" + encodeURIComponent(key)); }
     catch (e) { setTimeout(wsConnect, 2000); return; }
     ws.onopen = function () { wsReady = true; wsStatus(true); live = {}; sendView(); };
-    ws.onclose = function () { wsReady = false; wsStatus(false); lastPush = 0; setTimeout(wsConnect, 1500); };
+    ws.onclose = function () { wsReady = false; wsStatus(false); lastPush = 0; setTimeout(wsConnect, 600); };
     ws.onmessage = function (e) {
       var m; try { m = JSON.parse(e.data); } catch (x) { return; }
       if (m && m.t === "s" && m.s) onPush(m.s);
@@ -1654,7 +1741,7 @@
   function wrap(d) { return ((d % 360) + 540) % 360 - 180; }
   function stopSteering() {
     if (steerOn) wsSend({ t: "steer", v: 0 });
-    steerOn = false; $("stGo").classList.remove("on"); $("stGo").innerHTML = "&#9654; Start"; $("steerView").classList.remove("live");
+    steerOn = false; $("stGo").classList.remove("on"); $("stGo").innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-play"/></svg> Start'; $("steerView").classList.remove("live");
     document.body.classList.remove("driving");
   }
   // Tilt needs the motion sensor. Phone browsers only give it to "secure" pages: the cable link
@@ -1671,7 +1758,7 @@
     if (!touchSteer) askMotion();
     if (!touchSteer && !gotMotion) { toast("No motion sensor readings yet - hold the phone upright"); }
     if (smoothA != null) steerZero = smoothA;  // whatever angle you're holding now = straight ahead
-    steerOn = true; $("stGo").classList.add("on"); $("stGo").innerHTML = "&#9632; Stop"; $("steerView").classList.add("live");
+    steerOn = true; $("stGo").classList.add("on"); $("stGo").innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-square"/></svg> Stop'; $("steerView").classList.add("live");
     document.body.classList.add("driving");
   }
   $("stGo").addEventListener("click", function () {
@@ -2143,7 +2230,7 @@
       if (!j.playlists.length) { l.textContent = "You don't have any playlists of your own yet"; list.appendChild(l); return; }
       j.playlists.forEach(function (pl) {
         var row = document.createElement("div"); row.className = "plrow";
-        var pi = document.createElement("span"); pi.className = "pi"; pi.textContent = (pl.name.replace(/[^A-Za-z0-9]/g, "").charAt(0) || "♪").toUpperCase(); pi.style.background = appColor(pl.name);
+        var pi = document.createElement("span"); pi.className = "pi"; pi.textContent = (pl.name.replace(/[^A-Za-z0-9]/g, "").charAt(0) || "#").toUpperCase(); pi.style.background = appColor(pl.name);
         var pn = document.createElement("span"); pn.className = "pn"; pn.textContent = pl.name;
         function act(kind, label) {
           var btn = document.createElement("button"); btn.type = "button"; btn.className = "btn" + (kind === "add" ? " add" : ""); btn.textContent = label;
@@ -2260,7 +2347,7 @@
     if (version === artVersion) return; artVersion = version;
     var art = $("art"), bg = $("bgArt"), card = $("music");
     if (version == null) {
-      artUrl = ""; art.style.backgroundImage = ""; art.innerHTML = "&#9835;"; bg.style.backgroundImage = "";
+      artUrl = ""; art.style.backgroundImage = ""; art.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-music"/></svg>'; bg.style.backgroundImage = "";
       $("nArt").style.backgroundImage = ""; card.classList.remove("has-art"); resetAccent(); return;
     }
     var url = api("/api/art?key=" + encodeURIComponent(key) + "&v=" + version), img = new Image();
@@ -2283,7 +2370,7 @@
     if (sig === notifSig) return; notifSig = sig;
     if (hold) {
       $("nCount").textContent = items.length; $("notifs").classList.remove("has");
-      $("nList").innerHTML = '<div class="nHeld"><b>&#128277; Focus mode</b>' + (items.length ? items.length + " notification" + (items.length > 1 ? "s" : "") + " waiting" : "Nothing new yet") + '<span>Shown again when focus ends</span></div>';
+      $("nList").innerHTML = '<div class="nHeld"><b><svg class="ic" aria-hidden="true"><use href="#i-bell-off"/></svg> Focus mode</b>' + (items.length ? items.length + " notification" + (items.length > 1 ? "s" : "") + " waiting" : "Nothing new yet") + '<span>Shown again when focus ends</span></div>';
       return;
     }
     $("nCount").textContent = items.length; $("notifs").classList.toggle("has", items.length > 0);
@@ -2749,11 +2836,11 @@
       if (!bar) { bar = document.createElement("div"); bar.className = "arrBar"; el.appendChild(bar); }
       var i = ARR.rows.map(function (r) { return r[0]; }).indexOf(id), r = ARR.rows[i];
       bar.innerHTML = '<b>' + esc((ST_NAMES[id] || ["", id])[1]) + '</b><small>' + r[1] + '/12 wide · ' + (r[2] === 2 ? "full" : "half") + ' height</small>' +
-        '<button type="button" data-a="l" aria-label="Move earlier"' + (i === 0 ? " disabled" : "") + '>&#9664;</button>' +
-        '<button type="button" data-a="r" aria-label="Move later"' + (i === ARR.rows.length - 1 ? " disabled" : "") + '>&#9654;</button>' +
+        '<button type="button" data-a="l" aria-label="Move earlier"' + (i === 0 ? " disabled" : "") + '><svg class="ic" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>' +
+        '<button type="button" data-a="r" aria-label="Move later"' + (i === ARR.rows.length - 1 ? " disabled" : "") + '><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>' +
         '<button type="button" data-a="n" aria-label="Narrower"' + (r[1] <= gridMin(id, r[2]) ? " disabled" : "") + '>&minus;</button>' +
         '<button type="button" data-a="w" aria-label="Wider"' + (r[1] >= 12 ? " disabled" : "") + '>+</button>' +
-        '<button type="button" data-a="h" aria-label="Full or half height"' + (r[2] === 2 && !gridMin(id, 1) ? " disabled" : "") + '>&#8597;</button>';
+        '<button type="button" data-a="h" aria-label="Full or half height"' + (r[2] === 2 && !gridMin(id, 1) ? " disabled" : "") + '><svg class="ic" aria-hidden="true"><use href="#i-move-vertical"/></svg></button>';
       bar.dataset.id = id;
     });
   }
@@ -2810,17 +2897,17 @@
     alerts: ["Alerts", "Reminders shown on the phone"],
     allow: ["Laptop access", "Powerful features - the laptop enforces these"], updates: ["Updates", "New versions of The DeskBoard from GitHub"],
     reset: ["Reset", "Go back to how it came"] };
-  var ST_NAMES = { home: ["🏠", "Home"], today: ["📅", "Today"], ctl: ["🎛️", "Controls"], tp: ["🖱️", "Touchpad"], tools: ["🧰", "Tools"],
-    steer: ["🏎️", "Steering wheel"], procs: ["📊", "Processes"], net: ["🌐", "Internet"], play: ["🎮", "Now playing"],
-    gh: ["🐙", "GitHub"], peek: ["👀", "Peek"], timer: ["⏱️", "Timer"],
-    music: ["🎵", "Now playing / music", "Home"], gameCard: ["🕹️", "Game mode", "Home - only shows while you play"],
-    notifs: ["🔔", "Notifications", "Home"], volCard: ["🔊", "Sound & screen", "Controls"],
-    sysCard: ["\uD83D\uDCBB", "Laptop buttons", "Controls"], appsCard: ["\uD83D\uDE80", "Open on laptop", "Controls"],
-    calCard: ["\uD83D\uDCC5", "Calendar", "Today"], todoCard: ["\u2705", "To-do", "Today"], relCard: ["\uD83C\uDFAC", "Releases", "Today"],
-    fxCard: ["\uD83D\uDCB1", "Currency", "Today"], siteCard: ["\uD83C\uDF10", "Sites", "Today"] };
-  var ST_ALLOW = [["peek", "👀", "Peek", "See the laptop screen (the laptop shows a notice)"],
-    ["power", "⏻", "Sleep & Shut down", "Power buttons on Controls"],
-    ["remote", "🌍", "Remote mode", "Use the dashboard from anywhere via Tailscale"]];
+  var ST_NAMES = { home: ["house", "Home"], today: ["calendar", "Today"], ctl: ["sliders-horizontal", "Controls"], tp: ["mouse", "Touchpad"], tools: ["wrench", "Tools"],
+    steer: ["steering-wheel", "Steering wheel"], procs: ["activity", "Processes"], net: ["globe", "Internet"], play: ["gamepad-2", "Now playing"],
+    gh: ["git-branch", "GitHub"], peek: ["eye", "Peek"], timer: ["timer", "Timer"],
+    music: ["music", "Now playing / music", "Home"], gameCard: ["gamepad", "Game mode", "Home - only shows while you play"],
+    notifs: ["bell", "Notifications", "Home"], volCard: ["volume-2", "Sound & screen", "Controls"],
+    sysCard: ["laptop", "Laptop buttons", "Controls"], appsCard: ["rocket", "Open on laptop", "Controls"],
+    calCard: ["calendar", "Calendar", "Today"], todoCard: ["list-checks", "To-do", "Today"], relCard: ["clapperboard", "Releases", "Today"],
+    fxCard: ["banknote", "Currency", "Today"], siteCard: ["globe", "Sites", "Today"] };
+  var ST_ALLOW = [["peek", "eye", "Peek", "See the laptop screen (the laptop shows a notice)"],
+    ["power", "power", "Sleep & Shut down", "Power buttons on Controls"],
+    ["remote", "earth", "Remote mode", "Use the dashboard from anywhere via Tailscale"]];
   function stMark() { stDirty = true; $("stState").textContent = "Not saved yet"; }
   function esc(t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
   function stRow(icon, name, sub, on, i, move, len, lock) {
@@ -2852,49 +2939,49 @@
     var t = ST_TITLES[stCur], h = "";
     $("stTitle").innerHTML = t[0] + "<small>" + t[1] + "</small>";
     if (stCur === "pages") {
-      D.pages.forEach(function (id, i) { var n = ST_NAMES[id]; h += stRow(n[0], n[1], id === "tools" ? "Always on - Settings lives here" : "", D.hidden_pages.indexOf(id) < 0, i, true, D.pages.length, id === "tools"); });
+      D.pages.forEach(function (id, i) { var n = ST_NAMES[id]; h += stRow(ic(n[0]), n[1], id === "tools" ? "Always on - Settings lives here" : "", D.hidden_pages.indexOf(id) < 0, i, true, D.pages.length, id === "tools"); });
       h += '<div class="sNote">The first page is the one the dashboard opens on.</div>';
     } else if (stCur === "tools") {
-      D.tools.forEach(function (id, i) { var n = ST_NAMES[id]; h += stRow(n[0], n[1], id === "peek" && !D.allow.peek ? "Off in Laptop access" : "", D.hidden_tools.indexOf(id) < 0, i, true, D.tools.length); });
+      D.tools.forEach(function (id, i) { var n = ST_NAMES[id]; h += stRow(ic(n[0]), n[1], id === "peek" && !D.allow.peek ? "Off in Laptop access" : "", D.hidden_tools.indexOf(id) < 0, i, true, D.tools.length); });
       h += '<div class="sNote">Settings is always the last card. Hiding a tool only hides its card - use Laptop access to switch Peek off on the laptop.</div>';
     } else if (stCur === "cards") {
-      h += '<div class="sRow"><span class="si">🧩</span><span class="sn">Arrange cards<small>Move and resize the cards on a page</small></span><div class="seg">' +
+      h += '<div class="sRow"><span class="si">' + ic("layout-dashboard") + '</span><span class="sn">Arrange cards<small>Move and resize the cards on a page</small></span><div class="seg">' +
         Object.keys(GRID_PAGES).map(function (p) { return '<button type="button" data-arr-page="' + p + '"' + (SET.grid && SET.grid[p] ? ' class="on"' : '') + '>' + GRID_NAMES[p] + '</button>'; }).join("") + '</div></div>';
-      SET_CARDS.forEach(function (id, i) { var n = ST_NAMES[id]; h += stRow(n[0], n[1], n[2], D.hidden_cards.indexOf(id) < 0, i, false); });
+      SET_CARDS.forEach(function (id, i) { var n = ST_NAMES[id]; h += stRow(ic(n[0]), n[1], n[2], D.hidden_cards.indexOf(id) < 0, i, false); });
     } else if (stCur === "games") {
       var names = (lastGames || []).map(function (g) { return g.name; });
       D.hidden_games.forEach(function (g) { if (names.indexOf(g) < 0) names.push(g); });  // keep hidden ones listed even if not found right now
       if (!names.length) h = '<div class="sNote">No games found on the laptop yet.</div>';
-      names.forEach(function (g, i) { h += stRow("🎮", g, "", D.hidden_games.indexOf(g) < 0, i, false); });
+      names.forEach(function (g, i) { h += stRow(ic("gamepad-2"), g, "", D.hidden_games.indexOf(g) < 0, i, false); });
       stGameNames = names;
       if (names.length) h += '<div class="sNote">Hidden games stay out of Now playing and the Games pop-up. Play time is still counted.</div>';
     } else if (stCur === "weather") {
       var w = D.weather;
       h = '<div class="sCity"><input id="stCity" placeholder="Type a city" maxlength="60" autocomplete="off"><button type="button" class="btn ghRef" id="stFind">Search</button></div><div id="stCities"></div>' +
-        '<div class="sRow"><span class="si">📍</span><span class="sn">' + (w ? esc(w.name) + '<small>' + esc(w.country) + '</small>' : 'No city picked<small>Weather is hidden until you pick one</small>') + '</span>' +
+        '<div class="sRow"><span class="si">' + ic("map-pin") + '</span><span class="sn">' + (w ? esc(w.name) + '<small>' + esc(w.country) + '</small>' : 'No city picked<small>Weather is hidden until you pick one</small>') + '</span>' +
         (w ? '<button type="button" class="btn ghRef" id="stNoCity">Remove</button>' : '') + '</div>' +
-        '<div class="sRow"><span class="si">🌡️</span><span class="sn">Units</span><div class="seg"><button type="button" data-u="c"' + (D.units === "c" ? ' class="on"' : '') + '>°C</button><button type="button" data-u="f"' + (D.units === "f" ? ' class="on"' : '') + '>°F</button></div></div>' +
+        '<div class="sRow"><span class="si">' + ic("thermometer") + '</span><span class="sn">Units</span><div class="seg"><button type="button" data-u="c"' + (D.units === "c" ? ' class="on"' : '') + '>°C</button><button type="button" data-u="f"' + (D.units === "f" ? ' class="on"' : '') + '>°F</button></div></div>' +
         '<div class="sNote">The city is saved only on the laptop, never in GitHub.</div>';
     } else if (stCur === "look") {
-      h = '<div class="sRow"><span class="si">🎨</span><span class="sn">Style</span><div class="seg"><button type="button" data-look="glass"' + (D.look === "glass" ? ' class="on"' : '') + '>Glass</button><button type="button" data-look="lite"' + (D.look === "lite" ? ' class="on"' : '') + '>Light glass</button><button type="button" data-look="classic"' + (D.look === "classic" ? ' class="on"' : '') + '>Classic</button></div></div>' +
+      h = '<div class="sRow"><span class="si">' + ic("palette") + '</span><span class="sn">Style</span><div class="seg"><button type="button" data-look="glass"' + (D.look === "glass" ? ' class="on"' : '') + '>Glass</button><button type="button" data-look="lite"' + (D.look === "lite" ? ' class="on"' : '') + '>Light glass</button><button type="button" data-look="classic"' + (D.look === "classic" ? ' class="on"' : '') + '>Classic</button></div></div>' +
         '<div class="sRow"><span class="si">\uD83D\uDD8C\uFE0F</span><span class="sn">Accent colour</span><div class="swRow">' +
           ACCENT_LIST.map(function (a) { return '<button type="button" data-acc="' + a[0] + '" aria-label="' + a[0] + '" style="background:' + a[1] + '"' + (D.accent === a[0] ? ' class="on"' : '') + '></button>'; }).join("") + '</div></div>' +
-        '<div class="sRow"><span class="si">🌐</span><span class="sn">Second clock<small>Another time zone next to the date</small></span><select id="stClock2" class="sSel"><option value="">Off</option>' +
+        '<div class="sRow"><span class="si">' + ic("clock") + '</span><span class="sn">Second clock<small>Another time zone next to the date</small></span><select id="stClock2" class="sSel"><option value="">Off</option>' +
           CLOCK2.map(function (z) { return '<option value="' + z[0] + '"' + (D.clock2 === z[0] ? ' selected' : '') + '>' + z[2] + ' (' + z[1] + ')</option>'; }).join("") + '</select></div>' +
-        '<div class="sRow' + (D.reduce_motion ? '' : ' off') + '"><span class="si">🌀</span><span class="sn">Reduce motion<small>No animations or rolling numbers</small></span><button type="button" class="sw' + (D.reduce_motion ? ' on' : '') + '" id="stRm" aria-label="Reduce motion"></button></div>';
+        '<div class="sRow' + (D.reduce_motion ? '' : ' off') + '"><span class="si">' + ic("zap-off") + '</span><span class="sn">Reduce motion<small>No animations or rolling numbers</small></span><button type="button" class="sw' + (D.reduce_motion ? ' on' : '') + '" id="stRm" aria-label="Reduce motion"></button></div>';
     } else if (stCur === "screen") {
       var opt = function (id, list, cur, unit) { return '<select id="' + id + '" class="sSel">' + list.map(function (m) { return '<option value="' + m + '"' + (cur === m ? ' selected' : '') + '>' + (m ? m + ' ' + unit : 'Never') + '</option>'; }).join("") + '</select>'; };
       h = '<div class="sRow"><span class="si">\uD83C\uDFE0</span><span class="sn">Go back to the first page<small>Closes any open tool too (not while steering or peeking)</small></span>' + opt("stIdle", [0, 1, 2, 5, 10], D.idle_home || 0, "min") + '</div>' +
         '<div class="sRow"><span class="si">\uD83C\uDF19</span><span class="sn">Dim the screen<small>Touch anywhere to wake - that touch doesn\'t press anything</small></span>' + opt("stDim", [0, 1, 2, 5, 10, 30], D.dim_after || 0, "min") + '</div>' +
-        '<div class="sRow"><span class="si">&#128274;</span><span class="sn">Lock the touchpad<small>After this long without a touch - stops phantom touches moving the mouse</small></span><select id="stTpLock" class="sSel">' +
+        '<div class="sRow"><span class="si">' + ic("lock") + '</span><span class="sn">Lock the touchpad<small>After this long without a touch - stops phantom touches moving the mouse</small></span><select id="stTpLock" class="sSel">' +
           [[0, "Never"], [30, "30 s"], [60, "1 min"], [120, "2 min"], [300, "5 min"]].map(function (o) { return '<option value="' + o[0] + '"' + ((D.tp_lock == null ? 60 : D.tp_lock) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join("") + '</select></div>' +
-        '<div class="sRow' + (D.tp_pinch !== false ? '' : ' off') + '"><span class="si">&#129295;</span><span class="sn">Pinch to zoom on the touchpad<small>Two-finger pinch zooms on the laptop (Ctrl + scroll)</small></span><button type="button" class="sw' + (D.tp_pinch !== false ? ' on' : '') + '" id="stTpPinch" aria-label="Pinch to zoom"></button></div>' +
+        '<div class="sRow' + (D.tp_pinch !== false ? '' : ' off') + '"><span class="si">' + ic("zoom-in") + '</span><span class="sn">Pinch to zoom on the touchpad<small>Two-finger pinch zooms on the laptop (Ctrl + scroll)</small></span><button type="button" class="sw' + (D.tp_pinch !== false ? ' on' : '') + '" id="stTpPinch" aria-label="Pinch to zoom"></button></div>' +
         '<div class="sRow' + (D.auto_game !== false ? '' : ' off') + '"><span class="si">\uD83C\uDFAE</span><span class="sn">Show Game mode when a game starts<small>5 s countdown with Stay - goes back to where you were when you quit</small></span><button type="button" class="sw' + (D.auto_game !== false ? ' on' : '') + '" id="stAutoGame" aria-label="Show Game mode when a game starts"></button></div>' +
         '<div class="sNote">Times are counted from your last touch. On an LCD screen (most budget phones) dimming mostly cuts glare - it saves only a little battery.</div>';
     } else if (stCur === "today") {
       var fxOpts = function (id, cur) { return '<select id="' + id + '" class="sSel">' + FX_LIST.map(function (c) { return '<option value="' + c + '"' + (cur === c ? ' selected' : '') + '>' + (c || 'Off') + '</option>'; }).join("") + '</select>'; };
       h = '<div class="sRow"><span class="si">\uD83D\uDCB1</span><span class="sn">Currency<small>Daily rate - from, to</small></span>' + fxOpts("stFxFrom", D.fx_from) + fxOpts("stFxTo", D.fx_to) + '</div>';
-      [["hol_lk", "🇱🇰", "Sri Lanka public holidays", "Pink on the calendar" + holMissing("LK")], ["hol_us", "🇺🇸", "US public holidays", "Blue on the calendar" + holMissing("US")]].forEach(function (o) {
+      [["hol_lk", '<b class="cc">LK</b>', "Sri Lanka public holidays", "Pink on the calendar" + holMissing("LK")], ["hol_us", '<b class="cc">US</b>', "US public holidays", "Blue on the calendar" + holMissing("US")]].forEach(function (o) {
         h += '<div class="sRow' + (D[o[0]] ? '' : ' off') + '"><span class="si">' + o[1] + '</span><span class="sn">' + o[2] + '<small>' + o[3] + '</small></span><button type="button" class="sw' + (D[o[0]] ? ' on' : '') + '" data-hol="' + o[0] + '" aria-label="' + o[2] + '"></button></div>';
       });
       h += '<div class="sNote" style="margin-top:12px">Sites to check every 2 minutes (up to 8)</div>';
@@ -2908,7 +2995,7 @@
         '<div class="sRow"><span class="si">\uD83E\uDEAB</span><span class="sn">Low battery warning<small>Laptop on battery and down to this</small></span>' + optp("stBattLo", [0, 10, 15, 20, 25, 30], D.batt_low || 0) + '</div>' +
         '<div class="sNote">Shown once each time, in the pill at the top (and it wakes a dimmed screen).</div>';
     } else if (stCur === "allow") {
-      ST_ALLOW.forEach(function (a, i) { h += stRow(a[1], a[2], a[3], D.allow[a[0]], i, false); });
+      ST_ALLOW.forEach(function (a, i) { h += stRow(ic(a[1]), a[2], a[3], D.allow[a[0]], i, false); });
       h += '<div class="sNote sWarn">' + (islandLast && islandLast.remote ? "You're on Remote mode: you can switch these off here, but switching them on only works at home (USB or Wi-Fi)." : "These can only be switched on from the phone at home (USB or Wi-Fi) - never over Remote mode. Switching off works from anywhere.") + '</div>';
     } else if (stCur === "updates") {
       var u = updLive || {}, ago = u.checked ? agoText(u.checked) : "";
@@ -2928,8 +3015,8 @@
         '<div class="sNote">' + (u.app ? "The app downloads the new installer from GitHub, checks it and runs it - your settings and data stay." :
           "Updates replace only the app\'s own files (server.py, dashboard.html, launchers, icons). The old ones are kept in the _backups folder on the laptop.") + '</div>';
     } else {
-      h = '<div class="sRow"><span class="si">↺</span><span class="sn">Reset layout<small>Pages, tools, cards and games back to default</small></span><button type="button" class="btn ghRef" id="stResetL">Reset</button></div>' +
-        '<div class="sRow"><span class="si">⚠️</span><span class="sn">Reset everything<small>Also weather, look and laptop access (all switched off)</small></span><button type="button" class="btn danger" id="stResetA" style="height:34px;padding:0 14px">Reset all</button></div>';
+      h = '<div class="sRow"><span class="si">' + ic("rotate-ccw") + '</span><span class="sn">Reset layout<small>Pages, tools, cards and games back to default</small></span><button type="button" class="btn ghRef" id="stResetL">Reset</button></div>' +
+        '<div class="sRow"><span class="si">' + ic("triangle-alert") + '</span><span class="sn">Reset everything<small>Also weather, look and laptop access (all switched off)</small></span><button type="button" class="btn danger" id="stResetA" style="height:34px;padding:0 14px">Reset all</button></div>';
     }
     $("stBody").innerHTML = h;
     if (stCur === "weather") stShowCities();
@@ -2942,7 +3029,7 @@
     var box = $("stCities"); if (!box) return; box.innerHTML = "";
     stCities.forEach(function (c, i) {
       var r = document.createElement("div"); r.className = "sRow";
-      r.innerHTML = '<span class="si">📍</span><span class="sn"></span><button type="button" class="btn ghRef" data-city="' + i + '">Use</button>';
+      r.innerHTML = '<span class="si">' + ic("map-pin") + '</span><span class="sn"></span><button type="button" class="btn ghRef" data-city="' + i + '">Use</button>';
       r.querySelector(".sn").innerHTML = esc(c.name) + "<small>" + esc([c.region, c.country].filter(Boolean).join(", ")) + "</small>";
       box.appendChild(r);
     });
@@ -3076,7 +3163,7 @@
   // ======================================================================== TODAY PAGE
   var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   var calItems = [], calView = null, todayData = {}, holItems = [];
-  var HOL_FLAG = { LK: "🇱🇰", US: "🇺🇸" }, HOL_NAME = { LK: "Sri Lanka", US: "US" };
+  var HOL_FLAG = { LK: '<b class="cc">LK</b>', US: '<b class="cc">US</b>' }, HOL_NAME = { LK: "Sri Lanka", US: "US" };
   function ymd(d) { return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
   function parseYmd(s) { var p = s.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
   function fmtDay(s) { return parseYmd(s).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); }
@@ -3171,7 +3258,7 @@
       if ((i.time || "09:00") > hm) return;
       fired[i.id] = key;
       msgShow = { app: "Reminder", title: i.text }; msgUntil = Date.now() + 30000;
-      toast("⏰ " + i.text); dimmer.classList.remove("on");
+      toast("Reminder: " + i.text); dimmer.classList.remove("on");
       try { if (navigator.vibrate) navigator.vibrate([200, 120, 200]); } catch (e) {}
     });
     for (var id in fired) if (fired[id] < key) delete fired[id];   // forget old ones
@@ -3188,7 +3275,7 @@
     if (!list.length) { box.innerHTML = '<div class="tdEmpty">Nothing to do. Add a task below.</div>'; return; }
     list.slice().sort(function (a, b) { return (a.done - b.done) || (a.at - b.at); }).forEach(function (t) {
       var r = document.createElement("div"); r.className = "tdRow" + (t.done ? " done" : "");
-      r.innerHTML = '<button type="button" class="tk" aria-label="Done">' + (t.done ? "&#10003;" : "") + '</button><span></span><button type="button" class="tx" aria-label="Delete">&times;</button>';
+      r.innerHTML = '<button type="button" class="tk" aria-label="Done">' + (t.done ? ic("check") : "") + '</button><span></span><button type="button" class="tx" aria-label="Delete">&times;</button>';
       r.querySelector("span").textContent = t.text;
       r.querySelector(".tk").addEventListener("click", function () { r.classList.toggle("done"); todoOp({ op: "toggle", id: t.id }); });
       r.querySelector(".tx").addEventListener("click", function () { r.remove(); todoOp({ op: "delete", id: t.id }); });
@@ -3458,7 +3545,7 @@
     setStat("sCpu", sys.cpu != null ? Math.round(sys.cpu) + "%" : "--%", hw.cpu_temp, worst(level(sys.cpu, 70, 90), level(hw.cpu_temp, 70, 85)));
     setStat("sGpu", hw.gpu_load != null ? Math.round(hw.gpu_load) + "%" : "--%", hw.gpu_temp, worst(level(hw.gpu_load, 70, 90), level(hw.gpu_temp, 70, 85)));
     setStat("sRam", sys.ram_pct != null ? Math.round(sys.ram_pct) + "%" : "--%", undefined, level(sys.ram_pct, 75, 90));
-    if (sys.battery != null) setStat("sBat", sys.battery + "%" + (sys.charging ? " ⚡" : ""), undefined, sys.charging ? "" : sys.battery <= 10 ? "hot" : sys.battery <= 20 ? "warn" : "");
+    if (sys.battery != null) setStat("sBat", sys.battery + "%", undefined, sys.charging ? "chg" : sys.battery <= 10 ? "hot" : sys.battery <= 20 ? "warn" : "");
     else setStat("sBat", "AC", undefined, "");
     var nd = $("sNet").querySelector(".dot");
     nd.className = "dot" + (net.online === true ? " on" : net.online === false ? " off" : "");
@@ -3494,7 +3581,7 @@
       $("mPos").textContent = fmtTime(m.position); $("mDur").textContent = fmtTime(m.duration);
       setBar("mFill", m.duration ? m.position / m.duration * 100 : 0, "var(--m-accent)");
       showArt(m.art == null ? null : m.art);
-      $("nSongText").textContent = (m.playing ? "♪ " : "") + (m.title || "") + (m.artist ? " — " + m.artist : "");
+      $("nSongText").textContent = "" + (m.title || "") + (m.artist ? " — " + m.artist : "");
     } else {
       card.classList.add("idle"); card.classList.remove("playing");
       $("mApp").lastChild.textContent = !st.media || st.media === "ok" ? "Now playing" : "Media: " + st.media;
@@ -3544,7 +3631,7 @@
   function showLatency() {   // median of the last 5 round trips, shown on the touchpad page
     if (!wsReady || !rtts.length) return;
     var s = rtts.slice().sort(function (a, b) { return a - b; }), ms = Math.round(s[Math.floor(s.length / 2)]);
-    var c = $("padConn"); c.lastChild.textContent = "Connected · " + ms + " ms";
+    var c = $("padConn"); c.lastChild.textContent = (BASE ? "Wi-Fi" : (live.link && live.link.usb) || (stCache.link && stCache.link.usb) ? "Cable" : "Wireless adb") + " · " + ms + " ms";
     c.firstChild.className = "dot " + (ms < 60 ? "on" : "off");
     c.firstChild.style.background = ms < 60 ? "" : ms < 150 ? "var(--warn)" : "var(--hot)";
   }
@@ -3590,8 +3677,13 @@
       })
       .catch(function (e) {
         if (e && e.message === "auth") return;
-        if (usedBase) { lanFails++; if (lanFails >= 2) { lanFails = 0; lanCooldown = Date.now() + 30000; setBase(""); } }  // Wi-Fi link down -> back to ADB
-        else if (fails >= 1 && sget("dd_lan") && Date.now() > lanCooldown) setBase(sget("dd_lan"));  // ADB link down -> try the Wi-Fi link
+        // A slow status check while live updates still arrive is just a busy moment, not a dead link: switching routes
+        // then would drop the touchpad mid-use (it reconnects through the new route). Only switch when it's really down.
+        var liveOk = wsReady && Date.now() - lastPush < 6000;
+        if (!liveOk) {
+          if (usedBase) { lanFails++; if (lanFails >= 2) { lanFails = 0; lanCooldown = Date.now() + 30000; setBase(""); } }  // Wi-Fi link down -> back to ADB
+          else if (fails >= 1 && sget("dd_lan") && Date.now() > lanCooldown) setBase(sget("dd_lan"));  // ADB link down -> try the Wi-Fi link
+        }
         if (++fails >= 3) offline("Can't reach your laptop", "Check that the dashboard is running on the laptop and the USB cable is plugged in."); })
       .then(function () { clearTimeout(timer); busy = false; });
   }

@@ -2,7 +2,7 @@
 
 Turn an old Android phone into a desk dashboard and remote control for your Windows laptop.
 
-The laptop runs a small Python server. The phone shows a full-screen web app over USB or Wi-Fi, with
+The laptop runs a small Python server. The phone shows it full screen in **The DeskBoard phone app** over USB or Wi-Fi, with
 live stats, music, notifications, laptop controls, a touchpad and a steering wheel for racing games.
 
 ![Home](docs/home.jpg)
@@ -54,12 +54,12 @@ Ping, jitter and drops for the last 5 minutes, live speed, today's data, an on-d
 
 ## What you need
 - A Windows 10 or 11 laptop with **Python 3.10 or newer**
-- An Android phone with Chrome (an old one is fine)
+- An Android phone, Android 7 or newer (an old one is fine)
 - A USB cable, and Android **platform-tools** (adb) from Google
 
 ## Setup
 
-You need a **Windows** laptop, an **Android** phone with Chrome, and a USB cable that carries data (not a charge-only one).
+You need a **Windows** laptop, an **Android** phone (Android 7 or newer), and a USB cable that carries data (not a charge-only one).
 
 1. **Download and run** [**TheDeskBoard-Setup.exe**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard-Setup.exe).
    It installs for your Windows account only (no admin password) and needs nothing else - Python is built in,
@@ -70,17 +70,24 @@ You need a **Windows** laptop, an **Android** phone with Chrome, and a USB cable
    Android only lets *you* do this step - no program can switch it on for you.
    The first time the app starts, Windows may ask about the **firewall**: tick **Private networks** and click **Allow**
    (that's what lets the phone connect over Wi-Fi; USB works either way).
-3. The dashboard opens on the phone by itself. On the phone, use Chrome's menu → **Install app** so it opens full screen.
+3. **Unlock the phone.** The laptop asks *"Use this phone as your DeskBoard?"* - click **Yes**. It installs
+   **The DeskBoard phone app** on the phone and opens it: full screen, the screen stays on, and it opens by itself
+   whenever the phone connects. New versions of the phone app come with laptop updates and install by themselves.
+   If the phone shows a **Play Protect** message, choose **More details → Install anyway** (the app isn't from the Play Store).
+   Click **No** to leave a phone alone (a friend's phone you're only charging, say).
+
+You can also install the phone app by hand: [**TheDeskBoard.apk**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard.apk)
+(open it on the phone and allow installing from your browser). Or skip it and open the dashboard in Chrome - it works the same.
 
 The app lives in the **tray by the clock**: right-click its icon for *Open on this laptop*, *Start with Windows*,
-*Open folder*, *Open log*, *Phone setup help* and *Quit*. Uninstall it like any app (Windows Settings → Apps).
+*Open folder*, *Open log*, *Set up phone app* (asks again if you said No), *Phone setup help* and *Quit*. Uninstall it like any app (Windows Settings → Apps).
 
 <details><summary>Running it from the source files instead (zip + Setup.bat)</summary>
 
 1. Download [**TheDeskBoard.zip**](https://github.com/MohamedAzri20/the-deskboard/releases/latest/download/TheDeskBoard.zip)
    and unzip it (right-click → **Extract All**), e.g. to `C:\DeskBoard`.
 2. Double-click **Setup.bat**. It installs Python if needed, downloads adb, installs the packages, shows the phone
-   steps and waits for the phone, then starts the dashboard.
+   steps and waits for the phone, then starts the dashboard - which asks whether to use the phone and installs the phone app.
 
 Day to day: `Start Hidden.vbs` starts it, `Stop Dashboard.bat` stops it, `Enable Autostart.vbs` /
 `Disable Autostart.vbs` switch starting with Windows on or off.
@@ -197,6 +204,9 @@ Found a security problem? Please open an issue without the details and ask for a
 - `dashboard.html`: the whole phone app in one file. One WebSocket carries touchpad and steering input to
   the laptop and live updates back: the laptop sends only the parts that changed, as soon as they change.
   If that connection drops, the phone falls back to asking `/api/state` every second.
+- `android/`: the phone app - one full-screen WebView that shows `dashboard.html` from the laptop
+  (`http://localhost:8765`, forwarded by adb), keeps the screen on, and opens other links in the phone's browser.
+  GitHub Actions builds it without Gradle (aapt2, javac, d8, apksigner) and the laptop installs it over adb.
 - Built to be light: about 80–150 MB RAM and 0–2% CPU on the laptop, no GPU use. The glass look uses a
   backdrop blurred once instead of a live blur, so it stays smooth on old phones. Heavier checks (process
   list, brightness) only run while they're on screen. Phone input is ignored while the laptop screen is off
@@ -209,3 +219,7 @@ Found a security problem? Please open an issue without the details and ask for a
 
 ## License
 [MIT](LICENSE). Copyright © 2026 Mohamed Azri.
+
+## Credits
+
+Icons: [Lucide](https://lucide.dev) (ISC license; some icons derived from Feather, MIT). Their license text is in `dashboard.html`.

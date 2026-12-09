@@ -105,8 +105,9 @@ echo  It didn't start. Double-click "Start Dashboard.bat" to see the error,
 echo  or open dashboard.log in this folder.
 goto :end
 :started
-echo  Running! It opens on the phone by itself in a few seconds.
-echo  On the phone: Chrome menu ^> "Install app" so it opens full screen.
+echo  Running!
+echo  With the phone plugged in, this laptop asks "Use this phone as your DeskBoard?"
+echo  Choose Yes - the phone app is installed and opens by itself.
 
 :autostart
 echo.

@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.2.1"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.3.0"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -3906,7 +3906,22 @@ async def download_adb():
         return None
 
 
-ADB_NOW = {"adb": None, "serial": None}  # how usb_loop currently reaches the phone (for the Wi-Fi check)
+ADB_NOW = {"adb": None, "serial": None, "seen": None}
+
+
+def _is_usb_serial(serial):
+    """USB serials are the phone's own serial number. Wi-Fi ones are ip:port, or (newer wireless debugging)
+    names like adb-ABC123XYZ-AbCd._adb-tls-connect._tcp - those have no colon but are NOT the cable."""
+    return ":" not in serial and "._adb-tls" not in serial and not serial.endswith("._tcp")
+
+
+def _adb_seen(devs):
+    """One readable line for the log: what adb can see right now (helps when the cable 'does nothing')."""
+    if not devs:
+        return "nothing (no USB device, no wireless connection)"
+    meaning = {"device": "OK", "unauthorized": "waiting for 'Allow USB debugging' on the phone",
+               "offline": "offline (unplug and replug, or restart the phone)"}
+    return ", ".join(f"{'USB' if _is_usb_serial(sr) else 'Wi-Fi'} {sr[:6]}... {meaning.get(st, st)}" for sr, st in devs.items())  # how usb_loop currently reaches the phone (for the Wi-Fi check)
 
 # ---- phone Wi-Fi check: signal strength (from the phone) + ping laptop -> phone (20 x)
 WIFI_CHECK = {"running": False}
@@ -4143,12 +4158,184 @@ async def _is_dashboard_phone(adb, serial, st, phone_serial):
 
 async def _adb_devices(adb):
     _, out = await _adb(adb, "devices")
-    found = {}
-    for line in out.splitlines()[1:]:
+    found, listing = {}, False
+    for line in out.splitlines():
+        if line.startswith("List of devices"):
+            listing = True   # anything before this is adb starting up ("* daemon not running; starting now...")
+            continue
         parts = line.split()
-        if len(parts) >= 2:
+        if listing and len(parts) >= 2 and not line.startswith("*"):
             found[parts[0]] = parts[1]  # serial -> device / unauthorized / offline
     return found
+
+
+# ---- the phone app (TheDeskBoard.apk): a full-screen Android app that shows this dashboard. When a phone is plugged
+# in, the laptop asks whether to use it as the DeskBoard; on Yes it installs the app over adb and opens it. Later
+# versions of the app come with laptop updates and are installed on the phone quietly.
+APK_FILE = HERE / "TheDeskBoard.apk"
+APK_PKG = "com.mohamedazri.deskboard"
+APK_ACTIVITY = APK_PKG + "/.MainActivity"
+PHONE_APP = {"asking": set(), "busy": set(), "next": {}, "has": {}, "launched": {}, "failed": {}, "told": set()}
+_APK_SHA = {"mtime": None, "sha": None}
+
+
+def _apk_sha():
+    """sha256 of the app bundled with the laptop app (None if this copy has no phone app)."""
+    try:
+        mtime = APK_FILE.stat().st_mtime
+    except OSError:
+        return None
+    if mtime != _APK_SHA["mtime"]:
+        _APK_SHA.update(mtime=mtime, sha=hashlib.sha256(APK_FILE.read_bytes()).hexdigest())
+    return _APK_SHA["sha"]
+
+
+def _phone_data():
+    try:
+        data = json.loads(PHONE_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _phone_forget(*keys):
+    data = _phone_data()
+    for k in keys:
+        data.pop(k, None)
+    try:
+        PHONE_FILE.write_text(json.dumps(data), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def ask_yes_no(text, title="The DeskBoard"):
+    """A Windows Yes/No question in front of everything. True / False, or None where it can't ask (not Windows)."""
+    if os.name != "nt":
+        return None
+    try:   # MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST; 6 = Yes
+        return ctypes.windll.user32.MessageBoxW(None, text, title, 0x4 | 0x20 | 0x10000 | 0x40000) == 6
+    except Exception:
+        return None
+
+
+def _phone_url():
+    return f"http://localhost:{PORT}/?key={KEY}"
+
+
+async def offer_new_phone(adb, serial, phone_sn, ip):
+    """A phone nobody has chosen yet is plugged in: ask before it becomes the dashboard phone."""
+    try:
+        _, out = await _adb(adb, "-s", serial, "shell", "getprop ro.product.manufacturer; getprop ro.product.model", timeout=8)
+        name = " ".join(w.capitalize() if w.islower() else w for w in out.split())[:60] or "Android phone"
+        log(f"[phone] new phone plugged in ({name}) - asking on the laptop whether to use it")
+        ok = await asyncio.to_thread(ask_yes_no,
+            f"Use this phone as your DeskBoard?\n\n{name}\n\n"
+            "Yes: it becomes the dashboard phone and The DeskBoard app is installed on it "
+            "(full screen, the screen stays on, opens by itself).\n\n"
+            "No: leave this phone alone.")
+        if ok is False:
+            declined = [d for d in _phone_data().get("declined", []) if isinstance(d, str)]
+            _update_phone_file(declined=(declined + [phone_sn])[-10:])
+            log(f"[phone] not using {name} - it's left alone (tray icon > Set up phone app to ask again)")
+            return
+        _update_phone_file(ip=ip, serial=phone_sn, app="yes", app_installed=False)
+        log(f"[phone] {name} is now the dashboard phone - other phones plugged in later are left alone")
+    finally:
+        PHONE_APP["asking"].discard(serial)
+
+
+async def _install_apk(adb, serial):
+    want = _apk_sha()
+    log("[phone app] installing The DeskBoard app on the phone (if the phone shows a Play Protect message, "
+        "choose Install anyway / More details > Install)")
+    _, out = await _adb(adb, "-s", serial, "install", "-r", str(APK_FILE), timeout=240)
+    if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in out or "signatures do not match" in out:
+        log("[phone app] the app on the phone was signed differently - reinstalling it (its page settings reset)")
+        await _adb(adb, "-s", serial, "uninstall", APK_PKG, timeout=60)
+        _, out = await _adb(adb, "-s", serial, "install", str(APK_FILE), timeout=240)
+    if "Success" not in out:
+        PHONE_APP["failed"]["phone"] = want   # don't retry this same file again and again
+        hint = (" - the phone already has a newer version" if "VERSION_DOWNGRADE" in out else
+                " - check the phone's screen" if out == "timeout" else "")
+        log(f"[phone app] couldn't install it{hint}: {out.strip()[-200:]}")
+        return False
+    _update_phone_file(app="yes", app_installed=True)
+    log("[phone app] installed")
+    return True
+
+
+async def _phone_app_step(adb, serial, usb):
+    want = _apk_sha()
+    code, out = await _adb(adb, "-s", serial, "shell",
+                           f'p=$(pm path {APK_PKG} 2>/dev/null | head -n 1); p=${{p#package:}}; '
+                           f'if [ -n "$p" ]; then echo INSTALLED; sha256sum "$p" 2>/dev/null; fi', timeout=20)
+    if code == 124:
+        return
+    installed = "INSTALLED" in out
+    m = re.search(r"\b([0-9a-f]{64})\b", out)
+    have = m.group(1) if m else None
+    data = _phone_data()
+    just_installed = False
+    if want and not installed:
+        if data.get("app") == "no" or not usb or PHONE_APP["failed"].get("phone") == want:
+            pass   # declined, or not plugged in (only ask while the phone is on the cable), or it failed already
+        else:
+            if data.get("app") != "yes" or data.get("app_installed"):   # never asked, or removed from the phone since
+                log("[phone app] the phone doesn't have the app - asking on the laptop")
+                ok = await asyncio.to_thread(ask_yes_no,
+                    "Install The DeskBoard app on your phone?\n\n"
+                    "It shows the dashboard full screen, keeps the screen on and opens by itself when the phone "
+                    "connects - no Chrome bars or tabs.\n\nNo: keep using the dashboard in Chrome.")
+                if ok is False:
+                    _update_phone_file(app="no")
+                    log("[phone app] not installing the app (tray icon > Set up phone app to ask again)")
+                    return
+            installed = just_installed = await _install_apk(adb, serial)
+    elif want and have and have != want and PHONE_APP["failed"].get("phone") != want:
+        log("[phone app] a newer phone app came with this laptop version - updating it on the phone")
+        just_installed = await _install_apk(adb, serial)
+    elif installed and not data.get("app_installed"):
+        _update_phone_file(app="yes", app_installed=True)
+    PHONE_APP["has"]["phone"] = installed
+    if installed and not PHONE_APP.get("tidied"):
+        await _tidy_phone(adb, serial)
+    boot = _phone_data().get("boot")
+    if installed:
+        # open the app once per phone start (and after installing/updating it); later it stays open by itself
+        if just_installed or PHONE_APP["launched"].get("phone", "never") != boot:
+            code, out = await _adb(adb, "-s", serial, "shell", "am", "start", "-n", APK_ACTIVITY, "-d", f"'{_phone_url()}'")
+            if code == 0 and "Error" not in out:
+                PHONE_APP["launched"]["phone"] = boot
+                log("[phone app] opened the app on the phone")
+    elif not APP_FLAG.exists() and PHONE_APP["launched"].get("phone", "never") != boot:
+        await _adb(adb, "-s", serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", f"'{_phone_url()}'")
+        PHONE_APP["launched"]["phone"] = boot   # opened in Chrome
+
+
+async def _tidy_phone(adb, serial):
+    """Once the phone app is in: keep Android's battery saver from freezing it, and remove the old Chrome
+    home-screen copy of the dashboard (a WebAPK for http://localhost:8765/) - the app replaces it."""
+    PHONE_APP["tidied"] = True
+    code, out = await _adb(adb, "-s", serial, "shell", "dumpsys", "deviceidle", "whitelist", f"+{APK_PKG}", timeout=10)
+    if code == 0 and "Added" in out and not _phone_data().get("battery_ok"):
+        _update_phone_file(battery_ok=True)
+        log("[phone app] battery saver won't pause the app any more")
+    # which app opens the dashboard's address? If it's a Chrome WebAPK, that's the old installed copy
+    _, out = await _adb(adb, "-s", serial, "shell", "cmd", "package", "resolve-activity", "--brief",
+                        "-a", "android.intent.action.VIEW", "-d", f"http://localhost:{PORT}/", timeout=10)
+    m = re.search(r"\b(org\.chromium\.webapk\.[A-Za-z0-9_.]+)/", out)
+    if m:
+        _, res = await _adb(adb, "-s", serial, "uninstall", m.group(1), timeout=60)
+        log(f"[phone app] removed the old Chrome copy of the dashboard from the phone ({'done' if 'Success' in res else res[-80:]})")
+
+
+async def phone_app_task(adb, serial, usb):
+    try:
+        await _phone_app_step(adb, serial, usb)
+    except Exception as exc:
+        log(f"[phone app] {exc.__class__.__name__}: {exc}")
+    finally:
+        PHONE_APP["busy"].discard("phone")
 
 
 async def usb_loop():
@@ -4164,7 +4351,7 @@ async def usb_loop():
     log(f"[USB] using {adb}")
     phone_ip = _load_phone_ip()
     phone_serial = _load_phone_serial()
-    last, opened, next_wifi_try, next_search = None, False, 0.0, 0.0
+    last, next_wifi_try, next_search = None, 0.0, 0.0
     lost_note, search_gap = None, SEARCH_EVERY
     was_linked = False
     while True:
@@ -4174,13 +4361,18 @@ async def usb_loop():
                 adb = found
                 log(f"[USB] adb moved - now using {adb}")
         links, notes, any_serial = [], [], None
+        phone_serial = _load_phone_serial()   # may have been chosen on the laptop (Yes) or reset from the tray menu
         try:
             devs = await _adb_devices(adb)
 
             # ---- USB cable - ONLY the dashboard phone (serial saved in phone.json). Any other phone plugged
             # into the laptop is left alone: no wireless debugging switched on, no port forwarding.
+            seen = _adb_seen(devs)
+            if seen != ADB_NOW.get("seen"):
+                ADB_NOW["seen"] = seen
+                log(f"[USB] adb sees: {seen}")
             for serial, st in devs.items():
-                if ":" in serial:
+                if not _is_usb_serial(serial):
                     continue  # that's a Wi-Fi connection
                 if phone_serial and not await _is_dashboard_phone(adb, serial, st, phone_serial):
                     continue
@@ -4192,13 +4384,21 @@ async def usb_loop():
                 # learn the phone's current Wi-Fi address
                 _, out = await _adb(adb, "-s", serial, "shell", "ip -f inet addr show wlan0")
                 m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
-                if not phone_serial:  # first phone ever plugged in becomes THE dashboard phone
+                if not phone_serial:  # no dashboard phone chosen yet: ask on the laptop whether to use this one
                     _, sn = await _adb(adb, "-s", serial, "shell", "getprop ro.serialno")
-                    if re.fullmatch(r"[A-Za-z0-9]{6,32}", sn.strip()):
-                        phone_serial = sn.strip()
-                        _save_phone_ip(m.group(1) if m else phone_ip, phone_serial)
-                        log("[USB] this phone is now the dashboard phone - other phones plugged in later are left alone "
-                            "(to use a different phone, delete \"serial\" from phone.json)")
+                    sn = sn.strip()
+                    if not re.fullmatch(r"[A-Za-z0-9]{6,32}", sn):
+                        continue
+                    if sn in _phone_data().get("declined", []):
+                        if serial not in PHONE_APP["told"]:
+                            PHONE_APP["told"].add(serial)
+                            log("[USB] a phone you said No to is plugged in - leaving it alone")
+                        continue
+                    if serial not in PHONE_APP["asking"]:
+                        PHONE_APP["asking"].add(serial)
+                        asyncio.create_task(offer_new_phone(adb, serial, sn, m.group(1) if m else phone_ip))
+                    notes.append("answer the question on the laptop")
+                    continue
                 if m and m.group(1) != phone_ip:
                     phone_ip = m.group(1)
                     _save_phone_ip(phone_ip, phone_serial)
@@ -4257,14 +4457,16 @@ async def usb_loop():
                         await check_phone_restart(adb, any_serial)
                     except Exception:
                         pass
-                if not opened and not APP_FLAG.exists():
-                    await _adb(adb, "-s", any_serial, "shell", "am", "start", "-a", "android.intent.action.VIEW",
-                               "-d", f"http://localhost:{PORT}/?key={KEY}")
-                    opened = True
+                # phone app: install / update / open it (or open the page in Chrome) - in the background
+                # (one dashboard phone, so it's tracked as "phone" whether it's on the cable or Wi-Fi)
+                if ("phone" not in PHONE_APP["busy"] and phone_serial
+                        and time.monotonic() >= PHONE_APP["next"].get("phone", 0.0)):
+                    PHONE_APP["busy"].add("phone")
+                    PHONE_APP["next"]["phone"] = time.monotonic() + 60
+                    asyncio.create_task(phone_app_task(adb, any_serial, "USB" in links))
                 msg = "phone connected via " + " + ".join(links)
                 state["link"] = {"usb": "USB" in links, "wifi": "Wi-Fi" in links}
             else:
-                opened = False
                 state["link"] = {"usb": False, "wifi": False}
                 msg = "waiting for phone (" + ("; ".join(notes) if notes else lost_note or
                       "plug in USB" + (f", or Wi-Fi at {phone_ip}" if phone_ip else "")) + ")"
@@ -4560,7 +4762,7 @@ async def status_loop():
 # restarts. Only the app's own files are replaced - settings, keys, logins, to-dos and logs are never touched.
 UPDATE_FILES = ("server.py", "dashboard.html", "sw.js", "requirements.txt", "icon-192.png", "icon-512.png",
                 "Start Dashboard.bat", "Start Hidden.vbs", "Stop Dashboard.bat", "Enable Autostart.vbs", "Disable Autostart.vbs",
-                "Setup.bat")
+                "Setup.bat", "TheDeskBoard.apk")
 UPDATE_ASSET = "TheDeskBoard-Setup.exe" if FROZEN else "TheDeskBoard.zip"   # the app updates with the installer
 UPDATE_LOG = HERE / "update.json"   # what the last update replaced (for "Go back")
 UPD = {"latest": None, "notes": "", "url": None, "digest": None, "page": None, "checked": 0.0, "error": None, "busy": None}
@@ -4911,6 +5113,17 @@ def start_tray():
         except Exception as exc:
             log(f"[app] couldn't change start with Windows: {exc}")
 
+    def setup_phone_app(_icon, _item):
+        # forget earlier No answers: the next time the phone is plugged in (or right away, if it is), the laptop asks again
+        _phone_forget("app", "app_installed", "declined")
+        PHONE_APP["next"].clear()
+        PHONE_APP["failed"].clear()
+        PHONE_APP["told"].clear()
+        log("[phone app] set up again from the tray menu")
+        threading.Thread(target=message_box, args=(
+            "Plug your phone into this laptop with the USB cable (USB debugging on) and unlock it.\n\n"
+            "Within a minute the laptop asks whether to install The DeskBoard app on it.",), daemon=True).start()
+
     menu = pystray.Menu(
         pystray.MenuItem(f"The DeskBoard v{APP_VERSION}", None, enabled=False),
         pystray.MenuItem("Open on this laptop", lambda *_: webbrowser.open(f"http://localhost:{PORT}/?key={KEY}"), default=True),
@@ -4918,6 +5131,7 @@ def start_tray():
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Open folder", lambda *_: os.startfile(str(HERE))),
         pystray.MenuItem("Open log", lambda *_: os.startfile(str(LOG_FILE))),
+        pystray.MenuItem("Set up phone app", setup_phone_app),
         pystray.MenuItem("Phone setup help", lambda *_: webbrowser.open(HELP_URL)),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit", quit_app),
