@@ -15,7 +15,7 @@ live stats, music, notifications, laptop controls, a touchpad and a steering whe
 | --- | --- |
 | **Home** | Clock, date, weather, optional second clock, CPU / GPU / RAM / battery / network chips, music with album art, Windows notifications (clear one or all). While a game runs, the notifications card turns into **Game mode** (session time, CPU / GPU load and temps, RAM, ping), and the phone offers to switch to it (5 s countdown with Stay, back to where you were when you quit). |
 | **Today** | Calendar with leave days and reminders (they pop up on the phone at their time), to-do list, upcoming episodes of every show you watch or have on your Trakt watchlist (posters, tap for details), a daily currency rate, up/down status for your websites, and optional Sri Lanka / US public holidays (pink / blue). |
-| **Controls** | Laptop volume (follows whatever Windows plays on: speakers, headphones, Bluetooth), brightness, volume per app (like Windows' mixer), **Lock** (puts the volume back when Teams in a cloud PC turns it up; your keyboard volume keys still work), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
+| **Controls** | Laptop volume (follows whatever Windows plays on: speakers, headphones, Bluetooth), brightness, volume per app (like Windows' mixer), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
 | **Touchpad** | Touchpad and keyboard for the laptop. |
 | **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch with **Focus mode** (mutes the apps you pick while it runs), Settings. |
 
@@ -204,6 +204,10 @@ Found a security problem? Please open an issue without the details and ask for a
 - `dashboard.html`: the whole phone app in one file. One WebSocket carries touchpad and steering input to
   the laptop and live updates back: the laptop sends only the parts that changed, as soon as they change.
   If that connection drops, the phone falls back to asking `/api/state` every second.
+- `addons/` (optional, next to the app): your own extras. Every `addons/*.py` runs at start with access to everything
+  in `server.py` (it can add background tasks to `ADDON_TASKS`), every `addons/*.js` is added to the phone page and
+  gets `window.DeskBoard` (`ic`, `toast`, `post`, `settings`, `apply`, `onSettings`). Add-ons keep their settings under
+  `"addons"` in settings.json. Updates never touch this folder.
 - `android/`: the phone app - one full-screen WebView that shows `dashboard.html` from the laptop
   (`http://localhost:8765`, forwarded by adb), keeps the screen on, and opens other links in the phone's browser.
   GitHub Actions builds it without Gradle (aapt2, javac, d8, apksigner) and the laptop installs it over adb.

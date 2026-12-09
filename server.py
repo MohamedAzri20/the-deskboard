@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.3.4"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.3.5"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -943,10 +943,8 @@ def set_volume(level=None, mute=None):
     if level is not None:
         level = round(max(0.0, min(100.0, level)))
         ep.SetMasterVolumeLevelScalar(level / 100, None)
-        VOLWATCH.update(user_level=level, last=level, pending=None)
     if mute is not None:
         ep.SetMute(bool(mute), None)
-    VOLWATCH["user_at"] = time.monotonic()   # a change made from the dashboard, not "something else"
 
 
 @on_audio_thread
@@ -957,81 +955,6 @@ def toggle_mute():
 @on_audio_thread
 def step_volume(delta):
     set_volume(level=round(_endpoint().GetMasterVolumeLevelScalar() * 100) + delta)
-
-
-# ---- volume lock: some apps raise the laptop's main volume by themselves. Teams in a cloud PC (Windows App /
-# Windows 365) is the known one: its sounds play on the laptop through MsTeamsVdi.exe, which turns the volume up for
-# every notification. The watcher logs every change the dashboard didn't make, with the apps that just started
-# playing; with "Lock volume" on it puts the level back - but only when one of LOCK_APPS just started a sound, so the
-# keyboard volume keys and Windows' own slider still work (those changes are kept as your new level).
-LOCK_APPS = re.compile(r"teams|msrdc|vdi|rdclient|windows365|windowsapp", re.I)
-VOLWATCH = {"user_level": None, "user_at": -1e9, "last": None, "dev": None, "active": set(), "started": {}, "pending": None}
-
-
-@on_audio_thread
-def volume_watch_step():
-    if not HAVE_VOLUME:
-        return
-    global _speakers
-    now = time.monotonic()
-    try:
-        ep = _endpoint()
-        level = round(ep.GetMasterVolumeLevelScalar() * 100)
-    except Exception:
-        _speakers = None
-        return
-    active = set()
-    for key, _proc, sess in _mixer_sessions():
-        try:
-            if sess.State == 1:   # playing right now
-                active.add(key)
-        except Exception:
-            pass
-    for key in active - VOLWATCH["active"]:
-        VOLWATCH["started"][key] = now
-    VOLWATCH["active"] = active
-    VOLWATCH["started"] = {k: t for k, t in VOLWATCH["started"].items() if now - t < 10}
-    if _SPK["id"] != VOLWATCH["dev"] or VOLWATCH["last"] is None:   # first look, or another device: its own level
-        VOLWATCH.update(dev=_SPK["id"], last=level, user_level=level, pending=None)
-        return
-    if level != VOLWATCH["last"]:
-        before = VOLWATCH["last"]
-        VOLWATCH["last"] = level
-        if now - VOLWATCH["user_at"] < 2.0:
-            VOLWATCH["user_level"] = level   # made from the dashboard
-        elif VOLWATCH["pending"] is None:
-            VOLWATCH["pending"] = {"from": VOLWATCH["user_level"] if VOLWATCH["user_level"] is not None else before,
-                                   "to": level, "at": now}
-            fresh = sorted(k for k, t in VOLWATCH["started"].items() if now - t <= 3)
-            log(f"[volume] changed by something else: {VOLWATCH['pending']['from']} -> {level}, "
-                f"playing: {', '.join(sorted(active)) or 'nothing'}"
-                + (f", just started: {', '.join(fresh)}" if fresh else ""))
-        else:
-            VOLWATCH["pending"]["to"] = level
-    p = VOLWATCH["pending"]
-    if not p:
-        return
-    if level == p["from"]:   # went back by itself
-        VOLWATCH["pending"] = None
-        return
-    culprit = sorted(k for k, t in VOLWATCH["started"].items() if LOCK_APPS.search(k) and t >= p["at"] - 3)
-    if SETTINGS.get("volume_lock") and p["to"] > p["from"] and culprit:
-        set_volume(level=p["from"])
-        log(f"[volume] lock: put back {p['to']} -> {p['from']} ({', '.join(culprit)})")
-        VOLWATCH["pending"] = None
-    elif now - p["at"] > 1.5:   # nothing to blame: keep it as your new level
-        VOLWATCH.update(user_level=level, pending=None)
-
-
-async def volume_watch_loop():
-    await asyncio.sleep(20)
-    while True:
-        try:
-            await audio_async(volume_watch_step)
-        except Exception as exc:
-            log(f"[volume] watcher: {exc.__class__.__name__}: {exc}")
-            await asyncio.sleep(30)
-        await asyncio.sleep(0.5)
 
 
 def _audio_poll():
@@ -1891,6 +1814,18 @@ def _choice(value, choices):
     return value if type(value) is int and value in choices else 0  # type check: True/False aren't numbers here
 
 
+def _clean_addon_settings(raw):
+    """Add-ons keep their own small settings here: simple values only, under short names."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in list(raw.items())[:50]:
+        if isinstance(k, str) and re.fullmatch(r"[a-z0-9_]{1,40}", k) and (isinstance(v, (bool, int, float)) or
+                                                                         (isinstance(v, str) and len(v) <= 200)):
+            out[k] = v
+    return out
+
+
 def clean_settings(raw):
     """Whatever the phone (or a hand-edited file) sends, keep only valid values; anything else falls back to default."""
     raw = raw if isinstance(raw, dict) else {}
@@ -1929,7 +1864,7 @@ def clean_settings(raw):
             "focus_on": raw.get("focus_on") is True, "focus_notifs": raw.get("focus_notifs") is not False,
             "focus_apps": list(dict.fromkeys(a.strip().lower()[:80] for a in raw.get("focus_apps") if isinstance(a, str) and a.strip()))[:20]
                           if isinstance(raw.get("focus_apps"), list) else [],
-            "volume_lock": raw.get("volume_lock") is True,   # put the volume back when Teams (cloud PC) raises it
+            "addons": _clean_addon_settings(raw.get("addons")),   # settings of add-ons (files in the addons folder)
             "update_check": raw.get("update_check") is not False,  # look for new versions once a day (only tells you)
             "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
 
@@ -1966,7 +1901,8 @@ async def api_settings_save(request):
         return web.json_response({"ok": False, "error": "Bad settings"}, status=400)
     # anything left out keeps its current value
     allow = {**SETTINGS["allow"], **(body["allow"] if isinstance(body.get("allow"), dict) else {})}
-    new = clean_settings({**SETTINGS, **body, "allow": allow})
+    addons = {**SETTINGS.get("addons", {}), **(body["addons"] if isinstance(body.get("addons"), dict) else {})}
+    new = clean_settings({**SETTINGS, **body, "allow": allow, "addons": addons})
     if _local_port(request) == REMOTE_PORT:
         turned_on = [k for k in ALLOW_IDS if new["allow"][k] and not SETTINGS["allow"][k]]
         if turned_on:
@@ -5182,7 +5118,7 @@ async def start_background(app):
     start_display_watch()
     if steer_keys()["mode"] == "pad":
         pad_get()  # controller mode was on last time: plug the virtual controller back in
-    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, focus_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop, update_loop, volume_watch_loop)]
+    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, focus_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop, update_loop)] + [asyncio.create_task(c()) for c in ADDON_TASKS]
 
 
 async def stop_background(app):
@@ -5344,6 +5280,35 @@ def start_tray():
     log("[app] tray icon ready")
 
 
+# ---- add-ons: your own extra features, kept out of the shared app. Any addons\*.py next to the app is run at start
+# (it can use everything in this file, add background tasks to ADDON_TASKS and replace functions); any addons\*.js
+# is added to the phone page (it gets window.DeskBoard). Updates never touch the addons folder.
+ADDONS_DIR = HERE / "addons"
+ADDON_TASKS = []
+
+
+def load_addons():
+    if not ADDONS_DIR.is_dir():
+        return
+    for f in sorted(ADDONS_DIR.glob("*.py")):
+        try:
+            exec(compile(f.read_text(encoding="utf-8"), str(f), "exec"), globals())
+            log(f"[addons] loaded {f.name}")
+        except Exception as exc:
+            log(f"[addons] {f.name} failed: {exc.__class__.__name__}: {exc}")
+
+
+async def api_addons_js(request):
+    parts = []
+    if ADDONS_DIR.is_dir():
+        for f in sorted(ADDONS_DIR.glob("*.js")):
+            try:
+                parts.append(f"/* {f.name} */\n" + f.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    return web.Response(text="\n;\n".join(parts), content_type="application/javascript", headers={"Cache-Control": "no-store"})
+
+
 def main():
     install_crash_logging()
     _wait_for_old_copy()
@@ -5354,11 +5319,13 @@ def main():
             message_box("The DeskBoard is already running - look for its icon by the clock (bottom right).")
         return
     (HERE / "dashboard.pid").write_text(str(os.getpid()), encoding="utf-8")
+    load_addons()
     app = web.Application(middlewares=[remote_guard, host_origin_guard, lan_guard, auth], client_max_size=8 * 1024 * 1024)  # signatures can be a few MB
     app.router.add_get("/", page)
     app.router.add_get("/api/state", api_state)
     app.router.add_get("/manifest.json", manifest)
     app.router.add_get("/sw.js", static_file("sw.js", "application/javascript"))
+    app.router.add_get("/addons.js", api_addons_js)
     app.router.add_get("/icon-192.png", static_file("icon-192.png", "image/png"))
     app.router.add_get("/icon-512.png", static_file("icon-512.png", "image/png"))
     app.router.add_get("/api/art", api_art)

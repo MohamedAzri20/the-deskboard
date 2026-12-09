@@ -590,7 +590,8 @@
     background: #222838; border: 1px solid var(--line); padding: 9px 16px; border-radius: 999px; font-size: 13px; transition: all .3s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translateX(-50%); }
   .lblRow { display: flex; align-items: center; justify-content: space-between; }
-  #volLockBtn.on { background: var(--accent, #7aa8ff); color: #07080c; }
+  .lblBtns { display: inline-flex; gap: 6px; }
+  .lblBtn.on { background: var(--accent, #7aa8ff); color: #07080c; }
   .lblBtn { border: none; background: rgba(255,255,255,.07); color: var(--text); font-size: 11px; letter-spacing: .04em; text-transform: none;
             padding: 4px 10px; border-radius: 999px; font-weight: 600; }
   #mixSheet { position: fixed; inset: 0; z-index: 46; background: rgba(7,8,12,.85); display: none; align-items: center; justify-content: center; padding: 16px; }
@@ -995,9 +996,7 @@ SOFTWARE.
     <!-- ======== CONTROLS ======== -->
     <section class="page ctl">
       <div class="card" id="volCard">
-        <div class="label lblRow">Sound &amp; screen<span><button type="button" class="lblBtn" id="volLockBtn" aria-pressed="false"
-          title="Lock volume: when Teams in your cloud PC turns the laptop volume up, put it back">Lock</button>
-          <button type="button" class="lblBtn" id="mixBtn">Apps &rsaquo;</button></span></div>
+        <div class="label lblRow">Sound &amp; screen<span class="lblBtns"><button type="button" class="lblBtn" id="mixBtn">Apps &rsaquo;</button></span></div>
         <div class="sl"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
           <input type="range" id="volSlider" min="0" max="100" step="1" value="50" aria-label="Volume"><b id="volNum">--</b></div>
         <div class="sl" id="briRow"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v3h-2zm0 19h2v3h-2zM1 11h3v2H1zm19 0h3v2h-3zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zm12.1 12.1 1.4-1.4 2.1 2.1-1.4 1.4zM4.2 18.4l2.1-2.1 1.4 1.4-2.1 2.1zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1z"/></svg>
@@ -1211,7 +1210,7 @@ SOFTWARE.
         <span class="stGrp">What it shows</span>
         <button type="button" data-s="today">Today</button><button type="button" data-s="games">Games</button>
         <span class="stGrp">Laptop</span>
-        <button type="button" data-s="sound">Sound</button><button type="button" data-s="alerts">Battery alerts</button><button type="button" data-s="allow">Laptop access</button>
+        <button type="button" data-s="alerts">Battery alerts</button><button type="button" data-s="allow">Laptop access</button>
         <span class="stGrp">The DeskBoard</span>
         <button type="button" data-s="updates" id="stRailUpd">Updates</button><button type="button" data-s="reset">Reset</button></div>
       <div class="stMain"><div class="stTop"><b id="stTitle"></b><button type="button" class="sheetX" id="stClose" aria-label="Close">&times;</button></div>
@@ -1366,6 +1365,10 @@ SOFTWARE.
   }
   var toastTimer;
   // a real Android notification - only inside the phone app (the browser version just shows the toast)
+  // for add-ons (addons\*.js next to the laptop app): a few helpers, and a callback whenever settings change
+  window.DeskBoard = { ic: function (n) { return ic(n); }, toast: function (m) { toast(m); }, post: function (u, b) { return post(u, b); },
+    settings: function () { return SET; }, apply: function (n) { applySettings(n); }, onSettings: function (f) { window.DeskBoard._onSettings.push(f); f(SET); },
+    _onSettings: [] };
   function phoneNote(title, text) { try { if (window.DeskBoardApp && DeskBoardApp.notify) DeskBoardApp.notify(String(title), String(text || "")); } catch (e) {} }
   function toast(msg) {
     var t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -2164,17 +2167,6 @@ SOFTWARE.
   }
   function mixLabel(id) { return id === "_system" ? "Windows alert sounds" : (fcNames[id] || (focusLive.names && focusLive.names[id]) || id.replace(/\.exe$/, "").replace(/^./, function (c) { return c.toUpperCase(); })); }
   var fcNames = {};
-  // Lock volume: the laptop puts the volume back when Teams (cloud PC) raises it; keyboard keys still work
-  function volLockPaint() { var b = $("volLockBtn"), on = !!SET.volume_lock; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
-    b.innerHTML = ic("lock") + " " + (on ? "Locked" : "Lock"); }
-  $("volLockBtn").addEventListener("click", function () {
-    var want = !SET.volume_lock;
-    post("/api/settings", { volume_lock: want }).then(function (j) {
-      if (j && j.ok) { applySettings(j.settings); volLockPaint();
-        toast(want ? "Volume locked: if Teams turns the volume up, it goes back" : "Volume lock off"); }
-      else toast(j && j.error ? j.error : "Couldn't save on the laptop");
-    }).catch(function () { toast("Couldn't reach the laptop"); });
-  });
   function focusSave(patch, done) {
     post("/api/settings", patch).then(function (j) {
       if (j && j.ok) { applySettings(j.settings); focusPaint(); focusSent = null; focusSync(); done && done(); }
@@ -2784,7 +2776,8 @@ SOFTWARE.
     var sig = JSON.stringify(n); if (sig === setSig) return; setSig = sig;
     SET = n; sset("dd_set", sig); applyLayout();
     gamesSig = ""; playSig = ""; if (typeof lastGames !== "undefined") renderGames(lastGames);
-    $("wx")._h = null; volLockPaint();
+    $("wx")._h = null;
+    (window.DeskBoard._onSettings || []).forEach(function (f) { try { f(SET); } catch (e) {} });
   }
   function applyLayout() {
     var keep = layoutDone ? currentPageId() : savedPage;
@@ -2933,7 +2926,6 @@ SOFTWARE.
     today: ["Today", "Currency, holidays, sites to check, and releases"],
     screen: ["Screen", "What the phone shows by itself"],
     alerts: ["Battery alerts", "Reminders about the laptop battery, shown on the phone"],
-    sound: ["Sound", "How the laptop volume behaves"],
     allow: ["Laptop access", "Powerful features - the laptop enforces these"], updates: ["Updates", "New versions of The DeskBoard from GitHub"],
     reset: ["Reset", "Go back to how it came"] };
   var ST_NAMES = { home: ["house", "Home"], today: ["calendar", "Today"], ctl: ["sliders-horizontal", "Controls"], tp: ["mouse", "Touchpad"], tools: ["wrench", "Tools"],
@@ -3031,9 +3023,6 @@ SOFTWARE.
       h += '<div class="stSite"><input class="n" id="stSiteN" placeholder="Name" maxlength="40"><input class="u" id="stSiteU" placeholder="https://..." maxlength="200"><button type="button" class="btn ghRef" id="stSiteAdd">Add</button></div>' +
         '<div class="stSite"><button type="button" class="btn ghRef" id="stSiteGh">Add from my GitHub</button></div><div id="stGhList"></div>' +
         '<div class="sRow" style="margin-top:12px"><span class="si">' + ic("clapperboard") + '</span><span class="sn">Releases<small>From Hobi through Trakt - set up on the laptop at 127.0.0.1:8765/trakt</small></span><button type="button" class="btn ghRef" id="stRelRef">Refresh</button></div>';
-    } else if (stCur === "sound") {
-      h = '<div class="sRow' + (D.volume_lock ? '' : ' off') + '"><span class="si">' + ic("lock") + '</span><span class="sn">Lock volume<small>When Teams in your cloud PC (Windows App) turns the laptop volume up for a notification, put it back. Your keyboard volume keys still work.</small></span><button type="button" class="sw' + (D.volume_lock ? ' on' : '') + '" id="stVolLock" aria-label="Lock volume"></button></div>' +
-        '<div class="sNote">Same as the Lock button on the Sound card. Every volume change the dashboard didn\'t make is written to the laptop\'s dashboard.log, with the app that made it.</div>';
     } else if (stCur === "alerts") {
       var optp = function (id, list, cur) { return '<select id="' + id + '" class="sSel">' + list.map(function (m) { return '<option value="' + m + '"' + (cur === m ? ' selected' : '') + '>' + (m ? m + '%' : 'Off') + '</option>'; }).join("") + '</select>'; };
       h = '<div class="sRow"><span class="si">' + ic("plug") + '</span><span class="sn">Unplug reminder<small>Laptop charged to this - keeping it at 100% all day wears the battery</small></span>' + optp("stBattHi", [0, 80, 85, 90, 95], D.batt_high || 0) + '</div>' +
@@ -3111,7 +3100,6 @@ SOFTWARE.
     }
     if (x.dataset.look) { D.look = x.dataset.look; stMark(); stRender(); return; }
     if (x.id === "stRm") { D.reduce_motion = !D.reduce_motion; stMark(); stRender(); return; }
-    if (x.id === "stVolLock") { D.volume_lock = !D.volume_lock; stMark(); stRender(); return; }
     if (x.dataset.acc) { D.accent = x.dataset.acc; document.body.dataset.accent = D.accent; stMark(); stRender(); return; }
     if (x.dataset.sdel != null) { D.sites.splice(+x.dataset.sdel, 1); stMark(); stRender(); return; }
     if (x.id === "stSiteAdd") {
@@ -3862,5 +3850,6 @@ SOFTWARE.
   document.addEventListener("visibilitychange", keepAwake); keepAwake();
 })();
 </script>
+<script src="/addons.js"></script>
 </body>
 </html>
