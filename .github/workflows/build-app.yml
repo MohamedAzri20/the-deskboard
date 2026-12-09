@@ -25,7 +25,8 @@ jobs:
         id: ver
         shell: pwsh
         run: |
-          $v = python -c "import re,io; print(re.search(r'^APP_VERSION = \"([0-9.]+)\"', io.open('server.py', encoding='utf-8').read(), re.M).group(1))"
+          $v = (Select-String -Path server.py -Pattern '^APP_VERSION = "([0-9.]+)"').Matches[0].Groups[1].Value
+          if (-not $v) { Write-Error "APP_VERSION not found in server.py"; exit 1 }
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "APP_VERSION = $v"
           if ("${{ github.event_name }}" -eq "release" -and "${{ github.event.release.tag_name }}" -ne "v$v") {
