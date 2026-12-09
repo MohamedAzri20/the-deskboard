@@ -91,6 +91,9 @@ jobs:
           if ($log -notmatch "notifications=on") { $fail += "notifications missing (winrt not packaged)" }
           if ($log -notmatch "\[app\] tray icon ready") { $fail += "no tray icon" }
           if ($log -match "Traceback|\[crash\]") { $fail += "errors in the log" }
+          # adb downloads itself on first start (in the background) - give it up to a minute
+          foreach ($i in 1..30) { if (Test-Path "$dir\platform-tools\adb.exe") { break }; Start-Sleep 2 }
+          if (-not (Test-Path "$dir\platform-tools\adb.exe")) { $fail += "adb wasn't downloaded"; Get-Content "$dir\dashboard.log" | Select-String "USB" }
           $page = Invoke-WebRequest -Uri "http://127.0.0.1:8765/" -UseBasicParsing -TimeoutSec 5
           if ($page.Content -notmatch "DeskBoard") { $fail += "dashboard page not served" }
           Stop-Process -Name TheDeskBoard -Force -ErrorAction SilentlyContinue
@@ -100,7 +103,7 @@ jobs:
           Start-Sleep 3
           if (Test-Path "$dir\TheDeskBoard.exe") { $fail += "uninstall left the program behind" }
           if ($fail) { $fail | ForEach-Object { Write-Error $_ }; exit 1 }
-          Write-Host "Smoke test passed: v$($state.update.current), media + notifications + tray OK, page served, uninstall OK"
+          Write-Host "Smoke test passed: v$($state.update.current), media + notifications + tray + adb download OK, page served, uninstall OK"
 
       - uses: actions/upload-artifact@v4
         with:
