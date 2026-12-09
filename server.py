@@ -20,16 +20,19 @@ import concurrent.futures
 import functools
 import gc
 import hashlib
+import io
 import json
 import os
 import re
 import secrets
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
 import urllib.parse
+import zipfile
 import traceback
 import faulthandler
 from datetime import datetime, timezone
@@ -38,6 +41,9 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
+APP_VERSION = "1.1.2"   # bump this with every GitHub release (the tag is v + this number)
+# Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
+UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
 # "127.0.0.1" = only this laptop (and the phone over USB) can reach the dashboard.
 # Change to "0.0.0.0" ONLY if you want to use the Wi-Fi link - that exposes it to your whole network.
@@ -1674,7 +1680,8 @@ SETTINGS_DEFAULT = {"pages": list(PAGE_IDS), "hidden_pages": [], "tools": list(T
                     "reduce_motion": False, "clock2": "", "idle_home": 0, "dim_after": 0,
                     "auto_game": True, "batt_high": 0, "batt_low": 0, "accent": "blue", "fx_from": "", "fx_to": "",
                     "sites": [], "tp_lock": 60, "tp_pinch": True, "hol_lk": False, "hol_us": False,
-                    "focus_on": False, "focus_apps": [], "focus_notifs": True, "allow": {k: False for k in ALLOW_IDS}}
+                    "focus_on": False, "focus_apps": [], "focus_notifs": True, "update_check": True,
+                    "allow": {k: False for k in ALLOW_IDS}}
 BATT_HIGH_CHOICES = (0, 80, 85, 90, 95)  # "unplug the charger" reminder at this % (0 = off)
 BATT_LOW_CHOICES = (0, 10, 15, 20, 25, 30)  # "plug in" warning at this % (0 = off)
 TP_LOCK_CHOICES = (0, 30, 60, 120, 300)  # seconds without touching before the touchpad locks (0 = never)
@@ -1752,6 +1759,7 @@ def clean_settings(raw):
             "focus_on": raw.get("focus_on") is True, "focus_notifs": raw.get("focus_notifs") is not False,
             "focus_apps": list(dict.fromkeys(a.strip().lower()[:80] for a in raw.get("focus_apps") if isinstance(a, str) and a.strip()))[:20]
                           if isinstance(raw.get("focus_apps"), list) else [],
+            "update_check": raw.get("update_check") is not False,  # look for new versions once a day (only tells you)
             "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
 
 
@@ -3684,7 +3692,8 @@ def build_state(remote):
     return {**state, "server_time": time.time(), "ui_version": ui_version, "lan_base": lan_base, "remote": remote,
             "remote_url": f"http://{REMOTE['ip']}:{REMOTE_PORT}" if REMOTE.get("ip") else None,
             "steer_keys": steer_keys(), "steer_for": steer_for(), "steer_game": steer_game() or "", "display": display_status(), "settings": SETTINGS,
-            "pad": {"ok": PAD["pad"] is not None, "installed": pad_installed(), "why": PAD["why"]}}
+            "pad": {"ok": PAD["pad"] is not None, "installed": pad_installed(), "why": PAD["why"]},
+            "update": update_public()}
 
 
 def _part_hash(value):
@@ -4439,13 +4448,212 @@ async def status_loop():
         await asyncio.sleep(2)
 
 
+# ---- updates: "Check for updates" asks GitHub for the newest release of UPDATE_REPO; "Update now" downloads its
+# TheDeskBoard.zip, checks GitHub's sha256 fingerprint, backs up the current app files and swaps them in, then
+# restarts. Only the app's own files are replaced - settings, keys, logins, to-dos and logs are never touched.
+UPDATE_FILES = ("server.py", "dashboard.html", "sw.js", "requirements.txt", "icon-192.png", "icon-512.png",
+                "Start Dashboard.bat", "Start Hidden.vbs", "Stop Dashboard.bat", "Enable Autostart.vbs", "Disable Autostart.vbs")
+UPDATE_ASSET = "TheDeskBoard.zip"
+UPDATE_LOG = HERE / "update.json"   # what the last update replaced (for "Go back")
+UPD = {"latest": None, "notes": "", "url": None, "digest": None, "page": None, "checked": 0.0, "error": None, "busy": None}
+
+
+def _ver(text):
+    m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", str(text or "").strip())
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def _last_update(refresh=False):
+    if refresh or "last" not in UPD:
+        try:
+            j = json.loads(UPDATE_LOG.read_text(encoding="utf-8"))
+            UPD["last"] = j if (HERE / j["backup"]).is_dir() else None
+        except Exception:
+            UPD["last"] = None
+    return UPD["last"]
+
+
+def update_public():
+    newer = bool(UPD["latest"] and _ver(UPD["latest"]) and _ver(UPD["latest"]) > _ver(APP_VERSION))
+    last = _last_update()
+    return {"current": APP_VERSION, "latest": UPD["latest"], "available": newer, "notes": UPD["notes"] if newer else "",
+            "page": UPD["page"], "checked": UPD["checked"], "error": UPD["error"], "busy": UPD["busy"],
+            "can_install": newer and bool(UPD["url"] and UPD["digest"]),
+            "back_to": last["from"] if last and last.get("to") == APP_VERSION else None}
+
+
+async def check_update():
+    """Ask GitHub for the newest release. Only reads - nothing is downloaded here."""
+    UPD["checked"] = time.time()
+    try:
+        async with HTTP["session"].get(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
+                                       headers={"Accept": "application/vnd.github+json", "User-Agent": "TheDeskBoard"}) as r:
+            if r.status == 404:
+                raise RuntimeError("no releases published yet")
+            if r.status != 200:
+                raise RuntimeError(f"GitHub answered {r.status}")
+            j = await r.json()
+        tag = str(j.get("tag_name") or "")
+        if not _ver(tag):
+            raise RuntimeError(f"latest release has an odd version ({tag[:20]})")
+        asset = next((a for a in j.get("assets") or [] if a.get("name") == UPDATE_ASSET), None)
+        digest = str((asset or {}).get("digest") or "")
+        UPD.update(latest=tag.lstrip("v"), notes=str(j.get("body") or "")[:4000], page=j.get("html_url"),
+                   url=(asset or {}).get("browser_download_url"),
+                   digest=digest[7:].lower() if digest.startswith("sha256:") else None, error=None)
+        if _ver(tag) > _ver(APP_VERSION):
+            log(f"[update] v{UPD['latest']} is available (this is v{APP_VERSION})"
+                + ("" if UPD["url"] and UPD["digest"] else f" - but it has no {UPDATE_ASSET} with a fingerprint, so it can't install by itself"))
+    except Exception as exc:
+        UPD["error"] = str(exc)[:160] or exc.__class__.__name__
+        log(f"[update] check failed: {UPD['error']}")
+    state["update_tick"] = time.time()   # makes the phone get the new update info
+
+
+async def update_loop():
+    await asyncio.sleep(90)   # let everything else start first
+    while True:
+        if SETTINGS.get("update_check", True):
+            await check_update()
+        await asyncio.sleep(24 * 3600)
+
+
+def _restart_soon():
+    """Start a fresh copy that waits for this one to exit, then exit (like Stop + Start)."""
+    args = [sys.executable, str(HERE / "server.py"), "--after", str(os.getpid())]
+    flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(args, cwd=str(HERE), creationflags=flags, close_fds=True)
+    def bye():
+        time.sleep(1.0)   # let the phone get its answer first
+        try:
+            release_all_game_keys()
+        except Exception:
+            pass
+        os._exit(0)
+    threading.Thread(target=bye, daemon=True).start()
+
+
+def _swap_in(files, backup_dir, label):
+    """Back up the current versions of `files` (name -> bytes), then replace them one by one (each swap is atomic)."""
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    for name in UPDATE_FILES:
+        if (HERE / name).exists():
+            shutil.copy2(HERE / name, backup_dir / name)
+    for name, data in files.items():
+        tmp = HERE / (name + ".new")
+        tmp.write_bytes(data)
+        os.replace(tmp, HERE / name)
+    log(f"[update] {label}: replaced {len(files)} files; old ones in {backup_dir.relative_to(HERE)}")
+
+
+async def _pip_install(req_bytes):
+    tmp = HERE / "requirements.update.txt"
+    tmp.write_bytes(req_bytes)
+    try:
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "pip", "install", "-q", "-r", str(tmp),
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                    creationflags=0x08000000 if os.name == "nt" else 0)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=600)
+        if proc.returncode != 0:
+            raise RuntimeError("installing the new packages failed: " + out.decode(errors="replace")[-300:])
+    finally:
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+
+
+async def install_update():
+    url, want, ver = UPD["url"], UPD["digest"], UPD["latest"]
+    if not (url and want and ver and _ver(ver) > _ver(APP_VERSION)):
+        raise RuntimeError("no update to install - check again first")
+    UPD["busy"] = "Downloading..."; state["update_tick"] = time.time()
+    async with HTTP["session"].get(url, timeout=ClientTimeout(total=120), headers={"User-Agent": "TheDeskBoard"}) as r:
+        if r.status != 200:
+            raise RuntimeError(f"download failed ({r.status})")
+        data = await r.content.read(30 * 1024 * 1024 + 1)
+    if len(data) > 30 * 1024 * 1024:
+        raise RuntimeError("download is too big - refused")
+    if hashlib.sha256(data).hexdigest() != want:
+        raise RuntimeError("the download doesn't match GitHub's fingerprint - refused, nothing changed")
+    UPD["busy"] = "Checking files..."; state["update_tick"] = time.time()
+    files = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            parts = info.filename.replace("\\", "/").split("/")
+            name = parts[-1]
+            if info.is_dir() or ".." in parts or info.filename.startswith("/") or name not in UPDATE_FILES:
+                continue   # only the app's own files, never anything else
+            if info.file_size > 10 * 1024 * 1024:
+                raise RuntimeError(f"{name} is too big - refused")
+            files[name] = z.read(info)
+    if "server.py" not in files or "dashboard.html" not in files:
+        raise RuntimeError("the download is missing server.py or dashboard.html - refused")
+    try:
+        compile(files["server.py"], "server.py", "exec")   # a broken file would leave you with no dashboard
+    except SyntaxError as exc:
+        raise RuntimeError(f"the new server.py has an error (line {exc.lineno}) - refused") from None
+    if b"APP_VERSION" not in files["server.py"]:
+        raise RuntimeError("the new server.py has no version - refused")
+    if "requirements.txt" in files and (not (HERE / "requirements.txt").exists()
+                                        or files["requirements.txt"] != (HERE / "requirements.txt").read_bytes()):
+        UPD["busy"] = "Installing new packages..."; state["update_tick"] = time.time()
+        await _pip_install(files["requirements.txt"])   # before swapping: if this fails, nothing has changed
+    backup = HERE / "_backups" / f"before-update-{APP_VERSION}"
+    if backup.exists():
+        backup = HERE / "_backups" / f"before-update-{APP_VERSION}-{int(time.time())}"
+    _swap_in(files, backup, f"v{APP_VERSION} -> v{ver}")
+    UPDATE_LOG.write_text(json.dumps({"from": APP_VERSION, "to": ver, "backup": str(backup.relative_to(HERE)),
+                                      "at": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
+    _last_update(refresh=True)
+
+
+async def api_update(request):
+    """POST /api/update/check | install | rollback"""
+    action = request.match_info["action"]
+    if action != "check" and _local_port(request) == REMOTE_PORT:
+        return web.json_response({"ok": False, "error": "Updates can't be installed through Remote mode"}, status=403)
+    if UPD["busy"]:
+        return web.json_response({"ok": False, "error": "Already busy: " + UPD["busy"]}, status=409)
+    try:
+        if action == "check":
+            await check_update()
+        elif action == "install":
+            await install_update()
+            UPD["busy"] = "Restarting..."; state["update_tick"] = time.time()
+            _restart_soon()
+        elif action == "rollback":
+            last = _last_update()
+            if not last or last.get("to") != APP_VERSION:
+                raise RuntimeError("there's no earlier version to go back to")
+            src = HERE / last["backup"]
+            files = {n: (src / n).read_bytes() for n in UPDATE_FILES if (src / n).exists()}
+            compile(files["server.py"], "server.py", "exec")
+            _swap_in(files, HERE / "_backups" / f"before-rollback-{APP_VERSION}", f"back to v{last['from']}")
+            UPDATE_LOG.unlink()
+            _last_update(refresh=True)
+            UPD["busy"] = "Restarting..."; state["update_tick"] = time.time()
+            _restart_soon()
+        else:
+            raise web.HTTPNotFound()
+    except web.HTTPException:
+        raise
+    except Exception as exc:
+        UPD["busy"] = None; state["update_tick"] = time.time()
+        log(f"[update] {action} failed: {exc}")
+        return web.json_response({"ok": False, "error": str(exc)[:300], "update": update_public()}, status=500)
+    if action == "check":
+        UPD["busy"] = None
+    return web.json_response({"ok": True, "update": update_public()})
+
+
 async def start_background(app):
     asyncio.get_running_loop().set_exception_handler(_loop_exception)
     HTTP["session"] = ClientSession(timeout=ClientTimeout(total=10))
     start_display_watch()
     if steer_keys()["mode"] == "pad":
         pad_get()  # controller mode was on last time: plug the virtual controller back in
-    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, focus_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop)]
+    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, focus_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop, update_loop)]
 
 
 async def stop_background(app):
@@ -4485,8 +4693,24 @@ def port_in_use(port):
             return True
 
 
+def _wait_for_old_copy():
+    """After an update, the new copy is started with --after <old pid>: wait until the old one has exited."""
+    if "--after" not in sys.argv:
+        return
+    try:
+        old = int(sys.argv[sys.argv.index("--after") + 1])
+    except Exception:
+        return
+    for _ in range(100):   # up to ~20 s
+        if not psutil.pid_exists(old) and not port_in_use(PORT):
+            break
+        time.sleep(0.2)
+    log(f"[update] restarted - now v{APP_VERSION}")
+
+
 def main():
     install_crash_logging()
+    _wait_for_old_copy()
     if port_in_use(PORT):
         log(f"already running (port {PORT} is in use) - not starting a second copy")
         say(f"The DeskBoard is already running. Use 'Stop Dashboard.bat' first if you want to restart it.")
@@ -4522,6 +4746,7 @@ def main():
     app.router.add_post("/api/releases/refresh", api_releases_refresh)
     app.router.add_get("/api/poster/{sid}", api_poster)
     app.router.add_post("/api/focus", api_focus)
+    app.router.add_post("/api/update/{action}", api_update)
     app.router.add_get("/trakt", trakt_page)
     app.router.add_post("/trakt/setup", trakt_setup)
     app.router.add_post("/api/power/{name}", api_power)

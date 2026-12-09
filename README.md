@@ -81,6 +81,17 @@ Day to day:
 | `Enable Autostart.vbs` / `Disable Autostart.vbs` | Start it hidden when you sign in to Windows, or stop doing that |
 | `dashboard.log` | What it's doing, if something doesn't work |
 
+### Updates
+On the phone: **Settings › Updates › Check now**. If a newer release exists you see what changed and an
+**Update now** button. The laptop downloads that release's `TheDeskBoard.zip`, checks it against GitHub's
+sha256 fingerprint, backs up the current files to `_backups\before-update-<version>`, swaps in the new ones
+and restarts (about 10 seconds). Only the app's own files are replaced (`server.py`, `dashboard.html`,
+`sw.js`, `requirements.txt`, the launchers and icons) - your settings, key, logins, to-dos and logs are never
+touched. **Go back** puts the previous version back. It also checks once a day and only *tells* you;
+nothing installs without your tap (switch the daily check off in the same place).
+Versions before 1.1.2 have no update button: download the zip once by hand and copy the files over.
+If you fork this and publish your own releases, change `UPDATE_REPO` near the top of `server.py`.
+
 ### Wi-Fi
 Plug the phone in by USB once after each phone restart. The dashboard then switches on Wi-Fi mode and
 keeps working when you unplug it. Tip: reserve the phone's address in your router so it doesn't change.
@@ -136,6 +147,9 @@ Please read this. The dashboard can control your laptop, so treat it like a remo
   - USB: only the laptop itself (`127.0.0.1`).
   - Wi-Fi: only the phone's own IP address.
   - Remote mode: only devices on your Tailscale network, and only when switched on.
+- **Updates** come only from this repo's releases over HTTPS, and a download that doesn't match GitHub's
+  sha256 fingerprint (or has a broken `server.py`) is refused before anything is changed. They can't be
+  installed through Remote mode.
 - **Wi-Fi is not encrypted.** The Wi-Fi link is plain HTTP on your home network, so use it only on a
   network you trust. Remote mode goes through Tailscale, which is encrypted.
 - **Laptop access.** Peek (see the screen), Sleep & Shut down and Remote mode start **off**. When they're

@@ -34,3 +34,9 @@ posters/
 focus.json
 ViGEmBus_*.exe
 vgamepad-*.tar.gz
+
+# --- updates ---
+update.json
+requirements.update.txt
+*.new
+_release/

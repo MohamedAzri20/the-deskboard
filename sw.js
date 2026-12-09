@@ -10,7 +10,10 @@ self.addEventListener("fetch", function (e) {
       '<body style="margin:0;height:100vh;display:grid;place-items:center;background:#07080c;' +
       'color:#8b93a7;font-family:system-ui,sans-serif;text-align:center">' +
       '<div><div style="font-size:20px;color:#eef1f7;margin-bottom:6px">Laptop not connected</div>' +
-      'Plug in the USB cable and start the dashboard.<br>' +
+      'Is the dashboard running on the laptop?<br>' +
+      '<div style="max-width:300px;margin:10px auto;text-align:left;font-size:14px;line-height:1.45">' +
+      '&bull; <b style="color:#eef1f7">Phone restarted?</b> Plug in the USB cable once &ndash; Wi-Fi switches back on.<br>' +
+      '&bull; <b style="color:#eef1f7">New Wi-Fi address?</b> The laptop finds the phone by itself within a minute.</div>' +
       '<small id="w" style="opacity:.7">Trying again by itself every few seconds...</small><br><br>' +
       '<button onclick="location.reload()" style="background:#7aa8ff;border:0;border-radius:999px;' +
       'padding:10px 22px;font-size:15px">Retry now</button></div>' +

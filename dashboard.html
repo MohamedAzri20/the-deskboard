@@ -624,6 +624,9 @@
   .sw.on { background: #3dd68c; } .sw.on::after { transform: translateX(18px); }
   .sw:disabled { opacity: .35; }
   .sNote { color: var(--dim); font-size: 11.5px; margin: 10px 2px 0; }
+  .updNotes { white-space: pre-wrap; font-size: 12.5px; line-height: 1.45; color: var(--txt, #eef1f7); background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 10px 12px; margin-top: 8px; max-height: 150px; overflow: auto; }
+  .updDot::after { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: middle; }
   .sWarn { color: #ffb86b; }
   .sSel { height: 34px; max-width: 46%; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); padding: 0 8px; font-size: 13px; }
   .sCity { display: flex; gap: 8px; margin-top: 8px; } .sCity input { flex: 1; min-width: 0; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); padding: 0 12px; font-size: 14px; }
@@ -1128,7 +1131,7 @@
       <div class="stRail"><h3>&#9881;&#65039; Settings</h3>
         <button type="button" data-s="pages" class="on">Pages</button><button type="button" data-s="tools">Tools</button><button type="button" data-s="cards">Cards</button>
         <button type="button" data-s="games">Games</button><button type="button" data-s="weather">Weather</button><button type="button" data-s="look">Look</button>
-        <button type="button" data-s="today">Today</button><button type="button" data-s="screen">Screen</button><button type="button" data-s="alerts">Alerts</button><button type="button" data-s="allow">Laptop access</button><button type="button" data-s="reset">Reset</button></div>
+        <button type="button" data-s="today">Today</button><button type="button" data-s="screen">Screen</button><button type="button" data-s="alerts">Alerts</button><button type="button" data-s="allow">Laptop access</button><button type="button" data-s="updates" id="stRailUpd">Updates</button><button type="button" data-s="reset">Reset</button></div>
       <div class="stMain"><div class="stTop"><b id="stTitle"></b><button type="button" class="sheetX" id="stClose" aria-label="Close">&times;</button></div>
         <div class="stBody" id="stBody"></div>
         <div class="sSave"><span id="stState">Saved on the laptop</span><button type="button" class="btn ghRef" id="stSave">Save</button></div></div>
@@ -2632,7 +2635,7 @@
   // ---------- Settings (saved on the laptop in settings.json; a copy is cached on the phone so the layout shows instantly)
   var SET_DEFAULT = { pages: ["home", "today", "ctl", "tp", "tools"], hidden_pages: [], tools: ["steer", "procs", "net", "play", "gh", "peek", "timer"],
     hidden_tools: [], hidden_cards: [], hidden_games: [], weather: null, units: "c", look: "glass", reduce_motion: false, clock2: "", idle_home: 0, dim_after: 0, auto_game: true, batt_high: 0, batt_low: 0,
-    accent: "blue", fx_from: "", fx_to: "", sites: [], tp_lock: 60, tp_pinch: true, hol_lk: false, hol_us: false, focus_on: false, focus_apps: [], focus_notifs: true,
+    accent: "blue", fx_from: "", fx_to: "", sites: [], tp_lock: 60, tp_pinch: true, hol_lk: false, hol_us: false, focus_on: false, focus_apps: [], focus_notifs: true, update_check: true,
     allow: { peek: false, power: false, remote: false } };
   function setCopy(o) { return JSON.parse(JSON.stringify(o)); }
   var SET = (function () { try { var c = JSON.parse(sget("dd_set")); if (c && c.pages && c.allow) return c; } catch (e) {} return setCopy(SET_DEFAULT); })();
@@ -2790,7 +2793,8 @@
     today: ["Today", "Currency, holidays, sites to check, and releases"],
     screen: ["Screen", "What the phone shows by itself"],
     alerts: ["Alerts", "Reminders shown on the phone"],
-    allow: ["Laptop access", "Powerful features - the laptop enforces these"], reset: ["Reset", "Go back to how it came"] };
+    allow: ["Laptop access", "Powerful features - the laptop enforces these"], updates: ["Updates", "New versions of The DeskBoard from GitHub"],
+    reset: ["Reset", "Go back to how it came"] };
   var ST_NAMES = { home: ["🏠", "Home"], today: ["📅", "Today"], ctl: ["🎛️", "Controls"], tp: ["🖱️", "Touchpad"], tools: ["🧰", "Tools"],
     steer: ["🏎️", "Steering wheel"], procs: ["📊", "Processes"], net: ["🌐", "Internet"], play: ["🎮", "Now playing"],
     gh: ["🐙", "GitHub"], peek: ["👀", "Peek"], timer: ["⏱️", "Timer"],
@@ -2810,6 +2814,25 @@
               '<button type="button" class="sMv" data-dn="' + i + '"' + (i < len - 1 ? '' : ' disabled') + ' aria-label="Move down">&darr;</button>' : '') +
       '<button type="button" class="sw' + (on ? ' on' : '') + '" data-t="' + i + '"' + (lock ? ' disabled' : '') + ' aria-label="Show ' + esc(name) + '"></button></div>';
   }
+  // ---------- updates (Settings > Updates)
+  var updLive = null;
+  function agoText(t) { var m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; }
+  function updPost(action) {
+    if (action !== "check") toast(action === "install" ? "Updating - the dashboard restarts in a moment\u2026" : "Going back - the dashboard restarts in a moment\u2026");
+    post("/api/update/" + action, {}).then(function (j) {
+      if (!j || j.ok === undefined) { toast("Restart the dashboard on the laptop to use this"); return; }
+      if (j.update) updShow(j.update);
+      if (!j.ok) { toast(j.error || "Couldn't do that"); return; }
+      if (action === "check") toast(j.update.error ? "Couldn't check: " + j.update.error : j.update.available ? "v" + j.update.latest + " is available" : "You're up to date");
+    }).catch(function () { if (action === "check") toast("Couldn't reach the laptop"); });
+  }
+  function updShow(u) {
+    var sig = JSON.stringify(u); if (updLive && sig === updSig) return; updSig = sig; updLive = JSON.parse(sig);
+    $("stRailUpd").classList.toggle("updDot", !!u.available); $("setCard").querySelector("b").classList.toggle("updDot", !!u.available);
+    if (u.available && sget("dd_upd_told") !== u.latest) { sset("dd_upd_told", u.latest); toast("Update available: v" + u.latest + " - Settings \u203A Updates"); }
+    if ($("setSheet").classList.contains("show") && stCur === "updates") stRender();
+  }
+  var updSig = "";
   function stRender() {
     var t = ST_TITLES[stCur], h = "";
     $("stTitle").innerHTML = t[0] + "<small>" + t[1] + "</small>";
@@ -2872,6 +2895,22 @@
     } else if (stCur === "allow") {
       ST_ALLOW.forEach(function (a, i) { h += stRow(a[1], a[2], a[3], D.allow[a[0]], i, false); });
       h += '<div class="sNote sWarn">' + (islandLast && islandLast.remote ? "You're on Remote mode: you can switch these off here, but switching them on only works at home (USB or Wi-Fi)." : "These can only be switched on from the phone at home (USB or Wi-Fi) - never over Remote mode. Switching off works from anywhere.") + '</div>';
+    } else if (stCur === "updates") {
+      var u = updLive || {}, ago = u.checked ? agoText(u.checked) : "";
+      var status = u.busy ? u.busy : u.error ? "Couldn't check: " + u.error : u.available ? "v" + u.latest + " is available" : u.checked ? "You're up to date" + (ago ? " (checked " + ago + ")" : "") : "Not checked yet";
+      h = '<div class="sRow"><span class="si">\uD83D\uDCE6</span><span class="sn">This is v' + esc(u.current || "?") + '<small>' + esc(status) + '</small></span>' +
+        '<button type="button" class="btn ghRef" id="stUpdCheck"' + (u.busy ? " disabled" : "") + '>Check now</button></div>';
+      if (u.available) {
+        h += '<div class="sRow"><span class="si">\u2B06\uFE0F</span><span class="sn">Update to v' + esc(u.latest) + '<small>' + (u.can_install
+            ? "Downloads it, backs up the current files, restarts. Your settings and data stay." : "This release has no download file - update by hand from GitHub") + '</small></span>' +
+          (u.can_install ? '<button type="button" class="btn ghRef" id="stUpdGo"' + (u.busy ? " disabled" : "") + '>Update now</button>' : '') + '</div>';
+        if (u.notes) h += '<div class="updNotes">' + esc(u.notes.replace(/\r/g, "").replace(/^#+\s*/gm, "").replace(/\*\*|`/g, "").replace(/^\s*[-*]\s+/gm, "\u2022 ")) + '</div>';
+      }
+      if (u.back_to) h += '<div class="sRow"><span class="si">\u21A9\uFE0F</span><span class="sn">Go back to v' + esc(u.back_to) + '<small>If this version misbehaves - puts the previous files back and restarts</small></span>' +
+        '<button type="button" class="btn ghRef" id="stUpdBack"' + (u.busy ? " disabled" : "") + '>Go back</button></div>';
+      h += '<div class="sRow' + (D.update_check !== false ? '' : ' off') + '"><span class="si">\uD83D\uDD14</span><span class="sn">Check once a day<small>Only tells you - nothing installs without your tap</small></span>' +
+        '<button type="button" class="sw' + (D.update_check !== false ? ' on' : '') + '" id="stUpdAuto" aria-label="Check for updates once a day"></button></div>' +
+        '<div class="sNote">Updates replace only the app\'s own files (server.py, dashboard.html, launchers, icons). The old ones are kept in the _backups folder on the laptop.</div>';
     } else {
       h = '<div class="sRow"><span class="si">↺</span><span class="sn">Reset layout<small>Pages, tools, cards and games back to default</small></span><button type="button" class="btn ghRef" id="stResetL">Reset</button></div>' +
         '<div class="sRow"><span class="si">⚠️</span><span class="sn">Reset everything<small>Also weather, look and laptop access (all switched off)</small></span><button type="button" class="btn danger" id="stResetA" style="height:34px;padding:0 14px">Reset all</button></div>';
@@ -2958,6 +2997,18 @@
     if (x.dataset.hol) { D[x.dataset.hol] = !D[x.dataset.hol]; stMark(); stRender(); return; }
     if (x.id === "stTpPinch") { D.tp_pinch = D.tp_pinch === false; stMark(); stRender(); return; }
     if (x.id === "stAutoGame") { D.auto_game = D.auto_game === false; stMark(); stRender(); return; }
+    if (x.id === "stUpdAuto") { D.update_check = D.update_check === false; stMark(); stRender(); return; }
+    if (x.id === "stUpdCheck") { updPost("check"); return; }
+    if (x.id === "stUpdGo" || x.id === "stUpdBack") {
+      var back = x.id === "stUpdBack", u = updLive || {};
+      $("cfTitle").textContent = back ? "Go back to v" + u.back_to + "?" : "Update to v" + u.latest + "?";
+      $("cfText").textContent = (back ? "Puts the previous version's files back." : "Downloads the new version from GitHub and checks it before swapping it in.") +
+        " The dashboard restarts (about 10 seconds) - your settings, logins and data stay as they are.";
+      $("cfYes").textContent = back ? "Go back" : "Update";
+      cfAction = function () { updPost(back ? "rollback" : "install"); };
+      $("confirmSheet").classList.add("show");
+      return;
+    }
     if (x.id === "stResetL") { ["pages", "hidden_pages", "tools", "hidden_tools", "hidden_cards", "hidden_games"].forEach(function (k) { D[k] = setCopy(SET_DEFAULT[k]); }); stMark(); toast("Layout reset - tap Save to keep it"); return; }
     if (x.id === "stResetA") { D = setCopy(SET_DEFAULT); stMark(); toast("Everything reset - tap Save to keep it"); return; }
     var list = stCur === "pages" ? D.pages : stCur === "tools" ? D.tools : null;
@@ -3364,6 +3415,7 @@
   function render(s) {
     var sys = s.system || {}, hw = s.hw || {}, st = s.status || {}, net = s.net || {};
     if (s.settings) applySettings(s.settings);
+    if (s.update) updShow(s.update);
     renderWeather(s.weather);
     renderNet(s.net); renderPlay(s.playing, s.games || [], s.server_time);
     autoGame(s.playing && s.playing.cur);
