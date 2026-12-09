@@ -68,6 +68,8 @@ You need a **Windows** laptop, an **Android** phone with Chrome, and a USB cable
 2. **On the phone**: Settings → About phone → tap **Build number** 7 times, then in Developer options turn on
    **USB debugging** and **Stay awake**. Plug it into the laptop and tap **Allow**.
    Android only lets *you* do this step - no program can switch it on for you.
+   The first time the app starts, Windows may ask about the **firewall**: tick **Private networks** and click **Allow**
+   (that's what lets the phone connect over Wi-Fi; USB works either way).
 3. The dashboard opens on the phone by itself. On the phone, use Chrome's menu → **Install app** so it opens full screen.
 
 The app lives in the **tray by the clock**: right-click its icon for *Open on this laptop*, *Start with Windows*,
@@ -141,8 +143,12 @@ keeps working when you unplug it. Tip: reserve the phone's address in your route
      [github.com/nefarius/ViGEmBus/releases](https://github.com/nefarius/ViGEmBus/releases)
      (`ViGEmBus_1.22.0_x64_x86_arm64.exe`). The project is retired but this last version is signed and works
      on Windows 10/11.
-  2. Then `python -m pip install vgamepad` (the zip version only for now - the app doesn't include controller mode yet). Do this *after* step 1 - vgamepad would otherwise start its
+  2. Then `python -m pip install vgamepad`. Do this *after* step 1 - vgamepad would otherwise start its
      own older driver installer (if it still pops one up, cancel it).
+
+  **Easier:** on the phone, Steering wheel → Keys → **Install driver on the laptop**. The laptop downloads the same
+  ViGEmBus 1.22.0 installer (checked against its fingerprint) and starts it - approve it on the laptop. The app
+  already includes vgamepad, so that's all it needs; the zip version still needs step 2.
   3. Restart the laptop, start the dashboard, and on the phone pick Steering wheel › Keys › *Controller*.
      The log should say `[pad] virtual Xbox controller ready`.
   4. In the game, switch its controls to Controller (in NFS Most Wanted: Settings › Controls, Page Up/Down).

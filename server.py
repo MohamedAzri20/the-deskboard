@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.2.0"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.2.1"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -3200,33 +3200,89 @@ def release_all_game_keys():
 
 # ---- controller mode: a virtual Xbox 360 controller (ViGEmBus driver + the vgamepad package)
 # Analog steering on the left stick, GAS = right trigger, BRAKE = left trigger. Nitro / Respawn stay keyboard keys.
-PAD = {"pad": None, "why": "", "tried": False, "lx": 0.0, "rt": 0.0, "lt": 0.0, "pt": 0.0, "sent": None, "btn": set()}
+PAD = {"pad": None, "why": "", "tried": False, "tried_at": 0.0, "lx": 0.0, "rt": 0.0, "lt": 0.0, "pt": 0.0, "sent": None, "btn": set()}
 # Controller-mode buttons, standard Xbox layout (what racing games expect by default - no in-game remapping needed):
 PAD_BUTTONS = {"nitro": "XUSB_GAMEPAD_A", "handbrake": "XUSB_GAMEPAD_X"}
 
 
-@functools.lru_cache(maxsize=1)
 @functools.lru_cache(maxsize=1)
 def pad_installed():  # checked once per run - restart the dashboard after installing
     import importlib.util
     return importlib.util.find_spec("vgamepad") is not None
 
 
+_DRIVER = {"t": 0.0, "on": False}
+
+
+def pad_driver_installed():
+    """Is the ViGEmBus driver (the virtual controller "socket") on this laptop? Re-checked every 10 s."""
+    if os.name != "nt":
+        return False
+    if time.monotonic() - _DRIVER["t"] > 10:
+        _DRIVER["t"] = time.monotonic()
+        try:
+            import winreg
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\ViGEmBus"))
+            _DRIVER["on"] = True
+        except OSError:
+            _DRIVER["on"] = False
+    return _DRIVER["on"]
+
+
+# The ViGEmBus driver the README recommends (last release, signed, works on Windows 10/11), pinned by fingerprint.
+VIGEM_URL = "https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe"
+VIGEM_SHA256 = "89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a"
+
+
 def pad_get():
-    if PAD["pad"] is None and not PAD["tried"]:
-        PAD["tried"] = True
+    # try again 10 s after a failure, so installing the driver works without restarting the dashboard
+    if PAD["pad"] is None and (not PAD["tried"] or time.monotonic() - PAD["tried_at"] > 10):
+        first = not PAD["tried"]
+        PAD["tried"], PAD["tried_at"] = True, time.monotonic()
         try:
             import vgamepad
             PAD["pad"] = vgamepad.VX360Gamepad()
+            PAD["why"] = ""
             log("[pad] virtual Xbox controller ready")
         except ImportError:
-            PAD["why"] = "Controller driver isn't installed on the laptop (see README: Controller mode)"
+            PAD["why"] = "Controller mode isn't available here (the vgamepad package isn't installed)"
         except Exception as exc:
-            PAD["why"] = "Controller driver isn't working - reinstall ViGEmBus"
-            log(f"[pad] {exc.__class__.__name__}: {exc}")
-        if PAD["why"]:
+            PAD["why"] = ("Controller driver (ViGEmBus) isn't installed on the laptop" if not pad_driver_installed()
+                          else "Controller driver isn't working - reinstall ViGEmBus")
+            if first:
+                log(f"[pad] {exc.__class__.__name__}: {exc}")
+        if PAD["why"] and first:
             log(f"[pad] {PAD['why']}")
     return PAD["pad"]
+
+
+async def api_pad_driver(request):
+    """POST /api/pad/driver: download the official ViGEmBus 1.22.0 installer (checked against its fingerprint)
+    and start it on the laptop - Windows then asks the person there to approve it."""
+    if _local_port(request) == REMOTE_PORT:
+        return web.json_response({"ok": False, "error": "Can't install drivers through Remote mode"}, status=403)
+    if os.name != "nt":
+        return web.json_response({"ok": False, "error": "Windows only"}, status=400)
+    if pad_driver_installed():
+        return web.json_response({"ok": True, "already": True})
+    setup = HERE / "_update" / VIGEM_URL.rsplit("/", 1)[1]
+    try:
+        if not (setup.is_file() and hashlib.sha256(setup.read_bytes()).hexdigest() == VIGEM_SHA256):
+            async with HTTP["session"].get(VIGEM_URL, timeout=ClientTimeout(total=300)) as r:
+                if r.status != 200:
+                    raise RuntimeError(f"download failed ({r.status})")
+                data = await read_capped(r, 20 * 1024 * 1024)
+            if hashlib.sha256(data).hexdigest() != VIGEM_SHA256:
+                raise RuntimeError("the driver download doesn't match its fingerprint - refused")
+            setup.parent.mkdir(exist_ok=True)
+            setup.write_bytes(data)
+        os.startfile(str(setup))   # same as double-clicking it: Windows shows its approval prompt
+    except Exception as exc:
+        log(f"[pad] driver install failed: {exc}")
+        return web.json_response({"ok": False, "error": f"Couldn't start the driver install: {exc}"}, status=500)
+    PAD["tried_at"] = 0.0   # check again soon
+    log("[pad] started the ViGEmBus driver installer")
+    return web.json_response({"ok": True})
 
 
 def pad_mode():
@@ -3697,7 +3753,8 @@ def build_state(remote):
     return {**state, "server_time": time.time(), "ui_version": ui_version, "lan_base": lan_base, "remote": remote,
             "remote_url": f"http://{REMOTE['ip']}:{REMOTE_PORT}" if REMOTE.get("ip") else None,
             "steer_keys": steer_keys(), "steer_for": steer_for(), "steer_game": steer_game() or "", "display": display_status(), "settings": SETTINGS,
-            "pad": {"ok": PAD["pad"] is not None, "installed": pad_installed(), "why": PAD["why"]},
+            "pad": {"ok": PAD["pad"] is not None, "installed": pad_installed(), "why": PAD["why"],
+                    "driver": pad_driver_installed(), "can_install_driver": os.name == "nt" and pad_installed()},
             "update": update_public()}
 
 
@@ -4871,8 +4928,8 @@ def start_tray():
         def welcome():
             time.sleep(2)
             try:
-                icon.notify("Running. Now plug in your Android phone (USB debugging on) - "
-                            "right-click this icon for Phone setup help.", "The DeskBoard")
+                icon.notify("Running. If Windows asks about the firewall, tick Private networks and Allow "
+                            "(needed for Wi-Fi). Then plug in your Android phone (USB debugging on).", "The DeskBoard")
             except Exception:
                 pass
         threading.Thread(target=welcome, daemon=True).start()
@@ -4920,6 +4977,7 @@ def main():
     app.router.add_get("/api/poster/{sid}", api_poster)
     app.router.add_post("/api/focus", api_focus)
     app.router.add_post("/api/update/{action}", api_update)
+    app.router.add_post("/api/pad/driver", api_pad_driver)
     app.router.add_get("/trakt", trakt_page)
     app.router.add_post("/trakt/setup", trakt_setup)
     app.router.add_post("/api/power/{name}", api_power)

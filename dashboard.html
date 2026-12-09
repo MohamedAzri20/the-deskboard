@@ -487,6 +487,7 @@
   .kRow .btn[disabled] { opacity: .35; }
   #padNote { font-size: 12px; color: var(--dim); margin-top: 8px; min-height: 16px; }
   #padNote.warn { color: var(--warn); }
+  #padNote .btn { margin: 6px 0 0; height: 32px; padding: 0 12px; font-size: 12.5px; display: block; }
   body.screenoff #padLocked { display: grid; }
   #sleepChip { display: none; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 650; flex: none;
     color: #c9b8ff; background: rgba(160,130,255,.14); border: 1px solid rgba(160,130,255,.4); white-space: nowrap; }
@@ -1851,16 +1852,30 @@
       // in controller mode steering/gas/brake go through the controller, so their key rows don't apply
       if (pm && (r[0] === "gas" || r[0] === "brake" || r[0] === "steer" || r[0] === "nitro" || r[0] === "handbrake")) return "";
       return "<div class='kRow'><span>" + r[1] + "</span>" + r[2].map(function (o) {
-        var dis = r[0] === "mode" && o[0] === "pad" && padInfo.installed === false;
+        var dis = r[0] === "mode" && o[0] === "pad" && (padInfo.installed === false || padInfo.driver === false);
         return "<button type='button' class='btn" + (o[0] === cur ? " on" : "") + "'" + (dis ? " disabled" : "") + " data-k='" + r[0] + "' data-v='" + o[0] + "'>" + o[1] + "</button>";
       }).join("") + "</div>";
     }).join("") + "<div id='padNote'></div>";
     var note = $("padNote");
-    if (padInfo.installed === false) { note.textContent = "Controller mode needs the controller driver on the laptop (README: Controller mode)."; note.className = "warn"; }
+    if (padInfo.installed === false) { note.textContent = "Controller mode isn't available in this copy (README: Controller mode)."; note.className = "warn"; }
+    else if (padInfo.driver === false) {
+      // the app carries the driver installer: one tap starts it on the laptop, where Windows asks for approval
+      note.innerHTML = "Controller mode needs a small driver on the laptop (ViGEmBus)." +
+        (padInfo.can_install_driver ? " <button type='button' class='btn' id='padDrv'>Install driver on the laptop</button>" : " See README: Controller mode.");
+      note.className = "warn";
+    }
     else if (pm) note.textContent = "Like an Xbox controller: steering = left stick, GAS = right trigger, BRAKE = left trigger, NITRO = A, HANDBRAKE = X. Slide your finger up a pedal for more.";
     else note.textContent = "Keyboard: taps the keys. Controller: smooth, analog steering and pedals.";
   }
   $("stKeys").addEventListener("click", function () { renderKeys(); $("keysSheet").classList.add("show"); });
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest || !e.target.closest("#padDrv")) return;
+    flash(e.target); e.target.disabled = true;
+    post("/api/pad/driver", {}).then(function (j) {
+      if (j && j.ok) toast(j.already ? "The driver is already installed" : "Look at the laptop - approve the driver install there");
+      else { toast((j && j.error) || "Couldn't start the driver install"); e.target.disabled = false; }
+    }).catch(function () { toast("Couldn't reach the laptop"); e.target.disabled = false; });
+  });
   $("keysClose").addEventListener("click", function () { $("keysSheet").classList.remove("show"); });
   $("keysRows").addEventListener("click", function (e) {
     var b = e.target.closest("[data-k]"); if (!b) return;
