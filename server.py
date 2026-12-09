@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.3.2"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.3.3"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
