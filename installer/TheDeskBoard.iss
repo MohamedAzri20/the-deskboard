@@ -43,6 +43,7 @@ Source: "..\icon-192.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\icon-512.png"; DestDir: "{app}"; Flags: ignoreversion
 ; the phone app - offered when a phone is plugged in
 Source: "..\TheDeskBoard.apk"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\TheDeskBoard-apk.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
