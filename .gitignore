@@ -40,3 +40,13 @@ update.json
 requirements.update.txt
 *.new
 _release/
+
+# --- app build (made by GitHub Actions) ---
+TheDeskBoard.apk
+*.jks
+_keys/
+build/
+dist/
+dist-installer/
+*.spec
+_update/
