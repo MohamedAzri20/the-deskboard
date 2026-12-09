@@ -3806,6 +3806,20 @@ def find_adb():
     return next((c for c in candidates if c and Path(c).is_file()), None)
 
 
+async def read_capped(resp, limit):
+    """The WHOLE response body, refusing anything bigger than `limit` bytes.
+    (resp.content.read(n) is NOT enough - it returns whatever has arrived so far, often just one chunk.)"""
+    size = resp.headers.get("Content-Length")
+    if size and size.isdigit() and int(size) > limit:
+        raise RuntimeError("download is too big - refused")
+    buf = bytearray()
+    async for chunk in resp.content.iter_chunked(256 * 1024):
+        buf += chunk
+        if len(buf) > limit:
+            raise RuntimeError("download is too big - refused")
+    return bytes(buf)
+
+
 ADB_ZIP_URL = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip"
 
 
@@ -3818,7 +3832,7 @@ async def download_adb():
         async with HTTP["session"].get(ADB_ZIP_URL, timeout=ClientTimeout(total=300)) as r:
             if r.status != 200:
                 raise RuntimeError(f"download failed ({r.status})")
-            data = await r.content.read(80 * 1024 * 1024)
+            data = await read_capped(r, 80 * 1024 * 1024)
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             for info in z.infolist():
                 parts = info.filename.replace("\\", "/").split("/")
@@ -4612,9 +4626,7 @@ async def install_update_app(url, want, ver):
     async with HTTP["session"].get(url, timeout=ClientTimeout(total=600), headers={"User-Agent": "TheDeskBoard"}) as r:
         if r.status != 200:
             raise RuntimeError(f"download failed ({r.status})")
-        data = await r.content.read(300 * 1024 * 1024 + 1)
-    if len(data) > 300 * 1024 * 1024:
-        raise RuntimeError("download is too big - refused")
+        data = await read_capped(r, 300 * 1024 * 1024)
     if hashlib.sha256(data).hexdigest() != want:
         raise RuntimeError("the download doesn't match GitHub's fingerprint - refused, nothing changed")
     folder = HERE / "_update"
@@ -4640,9 +4652,7 @@ async def install_update():
     async with HTTP["session"].get(url, timeout=ClientTimeout(total=120), headers={"User-Agent": "TheDeskBoard"}) as r:
         if r.status != 200:
             raise RuntimeError(f"download failed ({r.status})")
-        data = await r.content.read(30 * 1024 * 1024 + 1)
-    if len(data) > 30 * 1024 * 1024:
-        raise RuntimeError("download is too big - refused")
+        data = await read_capped(r, 30 * 1024 * 1024)
     if hashlib.sha256(data).hexdigest() != want:
         raise RuntimeError("the download doesn't match GitHub's fingerprint - refused, nothing changed")
     UPD["busy"] = "Checking files..."; state["update_tick"] = time.time()
