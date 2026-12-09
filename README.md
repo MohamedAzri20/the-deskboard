@@ -17,15 +17,16 @@ live stats, music, notifications, laptop controls, a touchpad and a tilt steerin
 | **Today** | Calendar with leave days and reminders (they pop up on the phone at their time), to-do list, upcoming episodes of every show you watch or have on your Trakt watchlist (posters, tap for details), a daily currency rate, up/down status for your websites, and optional Sri Lanka / US public holidays (pink / blue). |
 | **Controls** | Volume, brightness, volume per app (like Windows' mixer), mute speakers, mute all mics, Lock, Screen off / Wake, Screenshot, Sleep, Shut down (30 s countdown, tap again to cancel), app buttons, games pop-up. |
 | **Touchpad** | Touchpad and keyboard for the laptop. |
-| **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch, Settings. |
+| **Tools** | Steering wheel, Processes (end frozen apps), Internet health + speed test, Now playing (play time per game), GitHub card, Peek, Timer / Pomodoro / stopwatch with **Focus mode** (mutes the apps you pick while it runs), Settings. |
 
 ![Today](docs/today.jpg)
 ![Controls](docs/controls.jpg)
 ![Tools](docs/tools.jpg)
 
 ### Settings (on the phone)
-Show, hide and reorder pages and tools; hide cards and games; pick the weather city and °C / °F;
-Glass or Classic look; second clock; reduce motion; go back to the first page and dim the screen after
+Show, hide and reorder pages and tools; hide cards and games; **arrange cards** on Home, Today and
+Controls (move them, make them wider / narrower, full or half height - it warns you if a layout won't
+fit on one screen); pick the weather city and °C / °F; Glass, **Light glass** (easier on old phones) or Classic look; second clock; reduce motion; go back to the first page and dim the screen after
 a while without a touch; laptop battery reminders (unplug at 80–95%, plug in at 10–30%); reset. Everything is saved on the laptop in
 `settings.json`.
 
@@ -55,7 +56,9 @@ Ping, jitter and drops for the last 5 minutes, live speed, today's data, an on-d
 
 ## Setup
 
-1. **Download** this repo (Code → Download ZIP) and unzip it somewhere simple, e.g. `C:\DeskBoard`.
+1. **Download** it: **Code → Download ZIP** at the top of this page (or a tagged version from
+   [Releases](../../releases)). Unzip it somewhere simple, e.g. `C:\DeskBoard`.
+   Windows only (the laptop side); the phone just needs Chrome and USB debugging.
 2. **Python**: if `python --version` doesn't work in Command Prompt, run
    `winget install Python.Python.3.12`, then reopen Command Prompt.
 3. **adb**: download "SDK Platform-Tools for Windows" from Google's Android developer site and unzip it

@@ -616,6 +616,25 @@
   body.rm *, body.rm *::before, body.rm *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 
 
+  /* ================= CARD GRID (a page you arranged yourself; untouched pages keep their built-in layout) */
+  .page.custom { grid-template-columns: repeat(12, minmax(0, 1fr)) !important; grid-template-rows: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; }
+  .today.custom .todayCol, .today.custom .todayRow { display: contents; }
+  .page.custom .card { grid-column: span var(--w, 6); grid-row: span var(--h, 2); order: var(--o, 0); min-height: 0; }
+  #arrTop { display: none; position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 60; align-items: center; gap: 8px;
+    background: #12141e; border: 1px solid var(--line); border-radius: 999px; padding: 5px 6px 5px 16px; font-size: 13.5px; font-weight: 650;
+    box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  body.arranging #arrTop { display: flex; }
+  #arrTop .btn { height: 32px; padding: 0 14px; font-size: 13px; }
+  .arrBar { display: none; }
+  body.arranging .page.arr .card .arrBar { display: flex; position: absolute; inset: 0; z-index: 6; align-items: center; justify-content: center;
+    flex-wrap: wrap; gap: 6px; padding: 8px; background: rgba(7,8,12,.72); border: 2px dashed color-mix(in srgb, var(--accent) 70%, transparent); border-radius: inherit; }
+  .arrBar b { flex: 1 1 100%; text-align: center; font-size: 13px; color: var(--text); }
+  .arrBar small { flex: 1 1 100%; text-align: center; color: var(--dim); font-size: 11.5px; margin-top: -4px; }
+  #arrTop.bad #arrName { color: #ff9a9a; }
+  #arrDone:disabled { opacity: .35; }
+  .arrBar button { width: 34px; height: 32px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.08); color: var(--text); font-size: 16px; }
+  .arrBar button:disabled { opacity: .3; }
+
   /* ================= TODAY ================= */
   .today { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 10px; }
   .today .card { padding: 12px 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -756,6 +775,8 @@
     #stats { flex: 1 1 100%; justify-content: flex-start; flex-wrap: wrap; overflow: visible; }
     .page { overflow-y: auto; }
     .home, .ctl, .today { grid-template-columns: 1fr; grid-auto-rows: min-content; }
+    .page.custom { grid-template-columns: 1fr !important; grid-template-rows: none; }
+    .page.custom .card { grid-column: auto; grid-row: auto; }
     #music { flex-direction: column; align-items: stretch; }
     .art { width: 100%; height: auto; aspect-ratio: 1; max-height: 260px; }
     #notifs { min-height: 220px; } #apps { grid-auto-rows: 74px; }
@@ -792,6 +813,8 @@
     </div>
   </div>
 
+  <div id="arrTop"><span id="arrName">Arranging</span><button type="button" class="btn" id="arrReset">Reset</button>
+    <button type="button" class="btn" id="arrCancel">Cancel</button><button type="button" class="btn tMain" id="arrDone">Done</button></div>
   <div id="pages">
     <!-- ======== HOME ======== -->
     <section class="page home">
@@ -1117,7 +1140,8 @@
       <div class="sheetHead"><h3 id="rsShow">Show</h3><button type="button" class="sheetX" id="rsClose" aria-label="Close">&times;</button></div>
       <div class="rsBody"><span class="rsNo" id="rsPic"></span><div class="rsInfo">
         <div class="rsEp" id="rsEp"></div><div class="rsWhen" id="rsWhen"></div><div class="rsMeta" id="rsMeta"></div>
-        <div class="rsAbout" id="rsAbout"></div></div></div>
+        <div class="rsAbout" id="rsAbout"></div>
+        <a class="btn" id="rsTrakt" target="_blank" rel="noopener" style="align-self:flex-start;margin-top:4px;text-decoration:none">Open on Trakt &rsaquo;</a></div></div>
     </div>
   </div>
   <div id="histSheet">
@@ -2557,6 +2581,7 @@
     document.body.dataset.accent = SET.accent || "blue"; resetAccent();
     // power buttons: hidden when switched off (unless a shutdown is counting down, so it can still be cancelled)
     Array.prototype.forEach.call(document.querySelectorAll("[data-pwr]"), function (b) { b.classList.toggle("lay-hide", !SET.allow.power && !(Date.now() < offUntil)); });
+    applyGrid();
     setTheme(SET.look); document.body.classList.toggle("rm", !!SET.reduce_motion); usTick(); sset("dd_rm", SET.reduce_motion ? "1" : "0");
     if (tools.className.indexOf("show-peek") >= 0 && !SET.allow.peek) openTool(null);
     if (pageIndex(keep) < 0) keep = currentPageId() || pageId(visPages()[0]);
@@ -2564,10 +2589,105 @@
     requestAnimationFrame(function () { pages.scrollLeft = Math.max(0, pageIndex(keep)) * pages.clientWidth; pages.dispatchEvent(new Event("scroll")); });
   }
 
+  // ---------- card grid: arrange + resize the cards on Home / Today / Controls
+  var GRID_PAGES = { home: ["music", "notifs"], today: ["calCard", "todoCard", "relCard", "fxCard", "siteCard"], ctl: ["volCard", "sysCard", "appsCard"] };
+  var GRID_NAMES = { home: "Home", today: "Today", ctl: "Controls" };
+  // starting point when you first arrange a page = close to its built-in layout (12 columns, 2 rows)
+  var GRID_START = { home: [["music", 7, 2], ["notifs", 5, 2]],
+    today: [["calCard", 4, 2], ["todoCard", 4, 2], ["relCard", 4, 1], ["fxCard", 2, 1], ["siteCard", 2, 1]],
+    ctl: [["volCard", 4, 2], ["sysCard", 3, 2], ["appsCard", 5, 2]] };
+  var ARR = null;   // {page, rows} while arranging
+  function gridRows(page) { return ARR && ARR.page === page ? ARR.rows : (SET && SET.grid && SET.grid[page]) || null; }
+  function applyGrid() {
+    Object.keys(GRID_PAGES).forEach(function (page) {
+      var sec = pages.querySelector(".page." + page), rows = gridRows(page);
+      if (!sec) return;
+      sec.classList.toggle("custom", !!rows);
+      GRID_PAGES[page].concat(page === "home" ? ["gameCard"] : []).forEach(function (id) {
+        var el = $(id); if (!el) return;
+        var r = rows && rows.filter(function (x) { return x[0] === (id === "gameCard" ? "notifs" : id); })[0];
+        if (r) { el.style.setProperty("--w", r[1]); el.style.setProperty("--h", r[2]); el.style.setProperty("--o", rows.indexOf(r)); }
+        else { el.style.removeProperty("--w"); el.style.removeProperty("--h"); el.style.removeProperty("--o"); }
+      });
+    });
+    if (ARR) arrBars();
+  }
+  // Pack the cards the way the browser will (12 columns, each card in the first gap it fits) and count rows.
+  // More than 2 rows = it doesn't fit on one screen and everything would get squeezed.
+  function gridRowsUsed(rows) {
+    var taken = [], used = 0;
+    function free(r, c, w, h) { for (var y = r; y < r + h; y++) for (var x = c; x < c + w; x++) if ((taken[y] || [])[x]) return false; return true; }
+    rows.forEach(function (it) {
+      if ($(it[0]) && $(it[0]).classList.contains("lay-hide")) return;   // hidden cards take no space
+      var w = it[1], h = it[2];
+      for (var r = 0; ; r++) for (var c = 0; c + w <= 12; c++) if (free(r, c, w, h)) {
+        for (var y = r; y < r + h; y++) { taken[y] = taken[y] || []; for (var x = c; x < c + w; x++) taken[y][x] = true; }
+        used = Math.max(used, r + h); return;
+      }
+    });
+    return used;
+  }
+  function arrBars() {
+    var fits = gridRowsUsed(ARR.rows) <= 2;
+    $("arrTop").classList.toggle("bad", !fits); $("arrDone").disabled = !fits;
+    $("arrName").textContent = fits ? "Arranging " + GRID_NAMES[ARR.page] : "Too big - shrink a card";
+    GRID_PAGES[ARR.page].forEach(function (id) {
+      var el = $(id), bar = el.querySelector(":scope > .arrBar");
+      if (!bar) { bar = document.createElement("div"); bar.className = "arrBar"; el.appendChild(bar); }
+      var i = ARR.rows.map(function (r) { return r[0]; }).indexOf(id), r = ARR.rows[i];
+      bar.innerHTML = '<b>' + esc((ST_NAMES[id] || ["", id])[1]) + '</b><small>' + r[1] + '/12 wide · ' + (r[2] === 2 ? "full" : "half") + ' height</small>' +
+        '<button type="button" data-a="l" aria-label="Move earlier"' + (i === 0 ? " disabled" : "") + '>&#9664;</button>' +
+        '<button type="button" data-a="r" aria-label="Move later"' + (i === ARR.rows.length - 1 ? " disabled" : "") + '>&#9654;</button>' +
+        '<button type="button" data-a="n" aria-label="Narrower"' + (r[1] <= 2 ? " disabled" : "") + '>&minus;</button>' +
+        '<button type="button" data-a="w" aria-label="Wider"' + (r[1] >= 12 ? " disabled" : "") + '>+</button>' +
+        '<button type="button" data-a="h" aria-label="Full or half height">&#8597;</button>';
+      bar.dataset.id = id;
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest(".arrBar button"); if (!b || !ARR) return;
+    e.stopPropagation(); e.preventDefault();
+    var id = b.parentElement.dataset.id, rows = ARR.rows, i = rows.map(function (r) { return r[0]; }).indexOf(id), r = rows[i];
+    if (b.dataset.a === "l" && i > 0) { rows.splice(i, 1); rows.splice(i - 1, 0, r); }
+    if (b.dataset.a === "r" && i < rows.length - 1) { rows.splice(i, 1); rows.splice(i + 1, 0, r); }
+    if (b.dataset.a === "n") r[1] = Math.max(2, r[1] - 1);
+    if (b.dataset.a === "w") r[1] = Math.min(12, r[1] + 1);
+    if (b.dataset.a === "h") r[2] = r[2] === 2 ? 1 : 2;
+    applyGrid();
+  }, true);
+  function arrangeStart(page) {
+    var cur = SET.grid && SET.grid[page];
+    ARR = { page: page, rows: JSON.parse(JSON.stringify(cur || GRID_START[page])) };
+    $("setSheet").classList.remove("show");
+    goPage(page, false);
+    var sec = pages.querySelector(".page." + page); sec.classList.add("arr");
+    $("arrName").textContent = "Arranging " + GRID_NAMES[page];
+    document.body.classList.add("arranging"); pages.style.overflowX = "hidden";
+    applyGrid();
+  }
+  function arrangeEnd() {
+    if (!ARR) return;
+    var sec = pages.querySelector(".page." + ARR.page); sec.classList.remove("arr");
+    Array.prototype.forEach.call(sec.querySelectorAll(".arrBar"), function (b) { b.remove(); });
+    ARR = null; document.body.classList.remove("arranging"); pages.style.overflowX = "";
+    applyGrid();
+  }
+  function arrangeSave(rows) {
+    var grid = JSON.parse(JSON.stringify((SET && SET.grid) || {})), page = ARR.page;
+    if (rows) grid[page] = rows; else delete grid[page];
+    post("/api/settings", { grid: grid }).then(function (j) {
+      if (j && j.ok) { arrangeEnd(); applySettings(j.settings); toast(rows ? GRID_NAMES[page] + " layout saved" : GRID_NAMES[page] + " back to the standard layout"); }
+      else toast(j && j.error ? j.error : "Couldn't save on the laptop");
+    }).catch(function () { toast("Couldn't reach the laptop"); });
+  }
+  $("arrDone").addEventListener("click", function () { flash(this); arrangeSave(ARR.rows); });
+  $("arrReset").addEventListener("click", function () { flash(this); arrangeSave(null); });
+  $("arrCancel").addEventListener("click", function () { flash(this); arrangeEnd(); });
+
   // the Settings sheet edits a draft; Save sends it to the laptop
   var D = null, stCur = "pages", stDirty = false, stCities = [];
   var ST_TITLES = { pages: ["Pages", "Show, hide and reorder the swipe pages"], tools: ["Tools", "Pick which tools show on the Tools page"],
-    cards: ["Cards", "Show or hide cards on Home and Controls"], games: ["Games", "Games shown in Now playing and the Games pop-up"],
+    cards: ["Cards", "Show, hide, move and resize cards"], games: ["Games", "Games shown in Now playing and the Games pop-up"],
     weather: ["Weather", "City used for the weather in the top bar"], look: ["Look", "Style, second clock and motion"],
     today: ["Today", "Currency, holidays, sites to check, and releases"],
     screen: ["Screen", "What the phone shows by itself"],
@@ -2602,6 +2722,8 @@
       D.tools.forEach(function (id, i) { var n = ST_NAMES[id]; h += stRow(n[0], n[1], id === "peek" && !D.allow.peek ? "Off in Laptop access" : "", D.hidden_tools.indexOf(id) < 0, i, true, D.tools.length); });
       h += '<div class="sNote">Settings is always the last card. Hiding a tool only hides its card - use Laptop access to switch Peek off on the laptop.</div>';
     } else if (stCur === "cards") {
+      h += '<div class="sRow"><span class="si">🧩</span><span class="sn">Arrange cards<small>Move and resize the cards on a page</small></span><div class="seg">' +
+        Object.keys(GRID_PAGES).map(function (p) { return '<button type="button" data-arr-page="' + p + '"' + (SET.grid && SET.grid[p] ? ' class="on"' : '') + '>' + GRID_NAMES[p] + '</button>'; }).join("") + '</div></div>';
       SET_CARDS.forEach(function (id, i) { var n = ST_NAMES[id]; h += stRow(n[0], n[1], n[2], D.hidden_cards.indexOf(id) < 0, i, false); });
     } else if (stCur === "games") {
       var names = (lastGames || []).map(function (g) { return g.name; });
@@ -2698,6 +2820,10 @@
     if (x.dataset.city != null) { var c = stCities[+x.dataset.city]; D.weather = { name: c.name, country: [c.region, c.country].filter(Boolean).join(", "), lat: c.lat, lon: c.lon }; stCities = []; stMark(); stRender(); return; }
     if (x.id === "stNoCity") { D.weather = null; stMark(); stRender(); return; }
     if (x.dataset.u) { D.units = x.dataset.u; stMark(); stRender(); return; }
+    if (x.dataset.arrPage) {
+      if (stDirty) { toast("Save or undo your other changes first"); return; }
+      arrangeStart(x.dataset.arrPage); return;
+    }
     if (x.dataset.look) { D.look = x.dataset.look; stMark(); stRender(); return; }
     if (x.id === "stRm") { D.reduce_motion = !D.reduce_motion; stMark(); stRender(); return; }
     if (x.dataset.acc) { D.accent = x.dataset.acc; document.body.dataset.accent = D.accent; stMark(); stRender(); return; }
@@ -2967,6 +3093,10 @@
       d.toLocaleDateString(undefined, { month: "long", day: "numeric" }) + " at " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     $("rsMeta").textContent = [i.kind === "watching" ? "You're watching this" : "On your watchlist", i.net].filter(Boolean).join(" · ");
     $("rsAbout").textContent = i.about ? (i.ep_about ? "" : "About the show: ") + i.about : "No description yet.";
+    // mark it watched there: Trakt's own app/site don't use up the one free app connection that Hobi has
+    var tl = $("rsTrakt");
+    if (i.slug) { tl.href = "https://trakt.tv/shows/" + encodeURIComponent(i.slug) + "/seasons/" + i.s + "/episodes/" + i.e; tl.style.display = ""; }
+    else tl.style.display = "none";
     var old = $("rsPic"), pic;
     if (i.poster) { pic = document.createElement("img"); pic.alt = ""; var u = "/api/poster/" + i.id; pic.src = imgUrl(u); imgRetry(pic, u, function () { pic.style.visibility = "hidden"; }); }
     else { pic = document.createElement("span"); pic.className = "rsNo"; }

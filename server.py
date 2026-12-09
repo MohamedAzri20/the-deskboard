@@ -1613,13 +1613,36 @@ TOOL_IDS = ("steer", "procs", "net", "play", "gh", "peek", "timer")
 CARD_IDS = ("music", "gameCard", "notifs", "volCard", "sysCard", "appsCard", "calCard", "todoCard", "relCard", "fxCard",
             "siteCard")
 ACCENTS = ("blue", "green", "purple", "pink", "orange", "teal", "red")
+# Card grid: which cards each page can arrange (Game mode takes the Notifications card's place while you play)
+GRID_CARDS = {"home": ("music", "notifs"), "today": ("calCard", "todoCard", "relCard", "fxCard", "siteCard"),
+              "ctl": ("volCard", "sysCard", "appsCard")}
+
+
+def _clean_grid(raw):
+    """{page: [[card, width 2-12 of 12 columns, height 1-2 rows], ...]} - only known cards, each once, all of them."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for page, allowed in GRID_CARDS.items():
+        rows = raw.get(page)
+        if not isinstance(rows, list):
+            continue
+        seen, clean = set(), []
+        for r in rows:
+            if (isinstance(r, list) and len(r) == 3 and r[0] in allowed and r[0] not in seen
+                    and type(r[1]) is int and 2 <= r[1] <= 12 and type(r[2]) is int and 1 <= r[2] <= 2):
+                seen.add(r[0])
+                clean.append([r[0], r[1], r[2]])
+        if seen == set(allowed):  # a partial list would lose cards - keep the old layout instead
+            out[page] = clean
+    return out
 FX_CODES = ("", "USD", "EUR", "GBP", "LKR", "INR", "AED", "SAR", "QAR", "AUD", "CAD", "SGD", "JPY", "CNY", "MYR", "PKR",
             "BDT", "NZD", "CHF")
 ALLOW_IDS = ("peek", "power", "remote")
 CLOCK2_IDS = ("America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "Europe/London",
               "Europe/Berlin", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney")  # powerful features: off until switched on, and the laptop enforces them
 SETTINGS_DEFAULT = {"pages": list(PAGE_IDS), "hidden_pages": [], "tools": list(TOOL_IDS), "hidden_tools": [],
-                    "hidden_cards": [], "hidden_games": [], "weather": None, "units": "c", "look": "glass",
+                    "hidden_cards": [], "grid": {}, "hidden_games": [], "weather": None, "units": "c", "look": "glass",
                     "reduce_motion": False, "clock2": "", "idle_home": 0, "dim_after": 0,
                     "auto_game": True, "batt_high": 0, "batt_low": 0, "accent": "blue", "fx_from": "", "fx_to": "",
                     "sites": [], "tp_lock": 60, "tp_pinch": True, "hol_lk": False, "hol_us": False,
@@ -1681,7 +1704,7 @@ def clean_settings(raw):
     return {"pages": _order(raw.get("pages"), PAGE_IDS),
             "hidden_pages": [p for p in _subset(raw.get("hidden_pages"), PAGE_IDS) if p != "tools"],  # Settings lives on Tools
             "tools": _order(raw.get("tools"), TOOL_IDS), "hidden_tools": _subset(raw.get("hidden_tools"), TOOL_IDS),
-            "hidden_cards": _subset(raw.get("hidden_cards"), CARD_IDS), "hidden_games": sorted(set(games)),
+            "hidden_cards": _subset(raw.get("hidden_cards"), CARD_IDS), "grid": _clean_grid(raw.get("grid")), "hidden_games": sorted(set(games)),
             "weather": wx, "units": "f" if raw.get("units") == "f" else d["units"],
             "look": raw.get("look") if raw.get("look") in ("glass", "lite", "classic") else d["look"],
             "reduce_motion": raw.get("reduce_motion") is True,
