@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.3.3"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.3.4"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -616,7 +616,7 @@ def _toast_texts(item):
         return []
 
 
-NOTIF = {"listener": None}
+NOTIF = {"listener": None, "hidden": set(), "told": False}
 
 
 async def api_notif_clear(request):
@@ -628,20 +628,26 @@ async def api_notif_clear(request):
         body = await request.json()
     except Exception:
         body = {}
+    # Windows often refuses to remove notifications for a program that isn't a Store app ("Element not found"),
+    # so the dashboard also remembers what you cleared and stops showing it - whatever Windows does.
+    try:
+        ids = [n.get("id") for n in state.get("notifications") or []] if body.get("all") else [int(body.get("id"))]
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "Unknown notification"}, status=400)
+    NOTIF["hidden"].update(ids)
+    state["notifications"] = [n for n in state.get("notifications") or [] if n.get("id") not in NOTIF["hidden"]]
     try:
         if body.get("all"):
             listener.clear_notifications()
-            state["notifications"] = []
-            log("[notifications] cleared all")
         else:
-            nid = int(body.get("id"))
-            listener.remove_notification(nid)
-            state["notifications"] = [n for n in state.get("notifications") or [] if n.get("id") != nid]
-    except (TypeError, ValueError):
-        return web.json_response({"ok": False, "error": "Unknown notification"}, status=400)
+            listener.remove_notification(ids[0])
     except Exception as exc:
-        log(f"[notifications] couldn't clear: {exc}")
-        return web.json_response({"ok": False, "error": "Windows didn't allow that"}, status=500)
+        if not NOTIF["told"]:
+            NOTIF["told"] = True
+            log(f"[notifications] Windows keeps them in its notification centre ({exc.__class__.__name__}: {exc}) "
+                "- they're hidden on the phone instead")
+    if body.get("all"):
+        log("[notifications] cleared all")
     return web.json_response({"ok": True})
 
 
@@ -682,6 +688,8 @@ async def notif_loop():
                     "full": "\n".join(texts[1:])[:2000],  # whole message, shown when you open it on the phone
                     "time": ts,
                 })
+            NOTIF["hidden"] &= {n["id"] for n in out}   # forget the ones Windows no longer has
+            out = [n for n in out if n["id"] not in NOTIF["hidden"]]
             out.sort(key=lambda n: n["time"], reverse=True)
             state["notifications"] = out[:8]
         except Exception:
@@ -3129,7 +3137,6 @@ async def api_process_end(request):
 INPUT_LOG = []  # used only when not on Windows (tests)
 
 if os.name == "nt":
-    import ctypes
     from ctypes import wintypes
     _ULONG_PTR = ctypes.c_size_t
 
@@ -3836,7 +3843,8 @@ async def lan_guard(request, handler):
     if _local_port(request) != LAN_TOUCHPAD_PORT:
         return await handler(request)
     phone = _load_phone_ip()
-    if not phone or request.remote != phone:
+    # the phone, or the laptop itself (the dashboard opened on the laptop also tries the Wi-Fi route)
+    if not phone or (request.remote != phone and request.remote != laptop_ip_for(phone)):
         log(f"[wifi-link] refused connection from {request.remote} (only the phone {phone} is allowed)")
         raise web.HTTPForbidden()
     if not request.path.startswith("/api/"):
@@ -4331,6 +4339,7 @@ async def _adb_devices(adb):
 # in, the laptop asks whether to use it as the DeskBoard; on Yes it installs the app over adb and opens it. Later
 # versions of the app come with laptop updates and are installed on the phone quietly.
 APK_FILE = HERE / "TheDeskBoard.apk"
+APK_INFO = HERE / "TheDeskBoard-apk.txt"   # versionCode=... of the bundled phone app (it has its own version)
 APK_PKG = "com.mohamedazri.deskboard"
 APK_ACTIVITY = APK_PKG + "/.MainActivity"
 PHONE_APP = {"asking": set(), "busy": set(), "next": {}, "has": {}, "launched": {}, "failed": {}, "told": set()}
@@ -4346,6 +4355,15 @@ def _apk_sha():
     if mtime != _APK_SHA["mtime"]:
         _APK_SHA.update(mtime=mtime, sha=hashlib.sha256(APK_FILE.read_bytes()).hexdigest())
     return _APK_SHA["sha"]
+
+
+def _apk_code():
+    """The bundled phone app's version number, or None (older copies have no info file: then files are compared)."""
+    try:
+        m = re.search(r"versionCode=(\d+)", APK_INFO.read_text(encoding="utf-8"))
+        return int(m.group(1)) if m else None
+    except Exception:
+        return None
 
 
 def _phone_data():
@@ -4426,12 +4444,18 @@ async def _phone_app_step(adb, serial, usb):
     want = _apk_sha()
     code, out = await _adb(adb, "-s", serial, "shell",
                            f'p=$(pm path {APK_PKG} 2>/dev/null | head -n 1); p=${{p#package:}}; '
-                           f'if [ -n "$p" ]; then echo INSTALLED; sha256sum "$p" 2>/dev/null; fi', timeout=20)
+                           f'if [ -n "$p" ]; then echo INSTALLED; sha256sum "$p" 2>/dev/null; '
+                           f'dumpsys package {APK_PKG} | grep -m1 -o "versionCode=[0-9]*"; fi', timeout=20)
     if code == 124:
         return
     installed = "INSTALLED" in out
     m = re.search(r"\b([0-9a-f]{64})\b", out)
     have = m.group(1) if m else None
+    m = re.search(r"versionCode=(\d+)", out)
+    have_code, want_code = (int(m.group(1)) if m else None), _apk_code()
+    # newer phone app? By version number when both are known (a laptop-only update leaves the phone alone);
+    # otherwise by comparing the files, as before
+    newer = (want_code > have_code) if (want_code is not None and have_code is not None) else (bool(have) and have != want)
     data = _phone_data()
     just_installed = False
     if want and not installed:
@@ -4449,7 +4473,7 @@ async def _phone_app_step(adb, serial, usb):
                     log("[phone app] not installing the app (tray icon > Set up phone app to ask again)")
                     return
             installed = just_installed = await _install_apk(adb, serial)
-    elif want and have and have != want and PHONE_APP["failed"].get("phone") != want:
+    elif want and newer and PHONE_APP["failed"].get("phone") != want:
         log("[phone app] a newer phone app came with this laptop version - updating it on the phone")
         just_installed = await _install_apk(adb, serial)
     elif installed and not data.get("app_installed"):
@@ -4921,7 +4945,7 @@ async def status_loop():
 # restarts. Only the app's own files are replaced - settings, keys, logins, to-dos and logs are never touched.
 UPDATE_FILES = ("server.py", "dashboard.html", "sw.js", "requirements.txt", "icon-192.png", "icon-512.png",
                 "Start Dashboard.bat", "Start Hidden.vbs", "Stop Dashboard.bat", "Enable Autostart.vbs", "Disable Autostart.vbs",
-                "Setup.bat", "TheDeskBoard.apk")
+                "Setup.bat", "TheDeskBoard.apk", "TheDeskBoard-apk.txt")
 UPDATE_ASSET = "TheDeskBoard-Setup.exe" if FROZEN else "TheDeskBoard.zip"   # the app updates with the installer
 UPDATE_LOG = HERE / "update.json"   # what the last update replaced (for "Go back")
 UPD = {"latest": None, "notes": "", "url": None, "digest": None, "page": None, "checked": 0.0, "error": None, "busy": None}
@@ -5325,7 +5349,7 @@ def main():
     _wait_for_old_copy()
     if port_in_use(PORT):
         log(f"already running (port {PORT} is in use) - not starting a second copy")
-        say(f"The DeskBoard is already running. Use 'Stop Dashboard.bat' first if you want to restart it.")
+        say("The DeskBoard is already running. Use 'Stop Dashboard.bat' first if you want to restart it.")
         if FROZEN and "--autostart" not in sys.argv and "--after" not in sys.argv:
             message_box("The DeskBoard is already running - look for its icon by the clock (bottom right).")
         return
