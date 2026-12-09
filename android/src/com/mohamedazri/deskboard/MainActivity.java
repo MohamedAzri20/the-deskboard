@@ -1,11 +1,17 @@
 package com.mohamedazri.deskboard;
 
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -13,6 +19,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -33,6 +40,10 @@ import android.widget.TextView;
  *   so opening the app from its icon later goes straight back to the dashboard
  * - if the laptop isn't reachable, a "Laptop not connected" screen retries by itself
  * - if Android kills the page's renderer (low memory), the page is rebuilt instead of the app crashing
+ * - the page can show real phone notifications (update available, reminders, laptop battery) through
+ *   window.DeskBoardApp.notify(title, text)
+ * - while on screen it holds a low-latency Wi-Fi lock: Android's Wi-Fi power saving otherwise adds
+ *   40-1000 ms pauses, which is what makes steering and the touchpad lag over Wi-Fi
  */
 public class MainActivity extends Activity {
     private static final String DEFAULT_URL = "http://localhost:8765/";
@@ -43,6 +54,7 @@ public class MainActivity extends Activity {
     private TextView offline;
     private String url;
     private boolean failed;
+    private WifiManager.WifiLock wifiLock;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable retry = new Runnable() {
         @Override public void run() {
@@ -78,6 +90,11 @@ public class MainActivity extends Activity {
         url = fromLaptop != null ? fromLaptop : prefs.getString("url", DEFAULT_URL);
         if (fromLaptop != null) prefs.edit().putString("url", fromLaptop).apply();
 
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
+                && !prefs.getBoolean("asked_notifications", false)) {
+            prefs.edit().putBoolean("asked_notifications", true).apply();   // ask once; Android remembers the answer
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) WebView.setWebContentsDebuggingEnabled(true);
         buildWebView();
         web.loadUrl(url);
@@ -153,8 +170,46 @@ public class MainActivity extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient());
+        web.addJavascriptInterface(new Bridge(), "DeskBoardApp");   // only the laptop's own page is ever loaded
         root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.addView(offline, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    /** What the dashboard page can ask the app for. */
+    private final class Bridge {
+        @JavascriptInterface
+        public void notify(final String title, final String text) {
+            handler.post(new Runnable() {
+                @Override public void run() { showNotification(title, text); }
+            });
+        }
+    }
+
+    private int nextNoteId = 1;
+
+    @SuppressWarnings("deprecation")
+    private void showNotification(String title, String text) {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(new NotificationChannel("deskboard", "The DeskBoard", NotificationManager.IMPORTANCE_HIGH));
+                b = new Notification.Builder(this, "deskboard");
+            } else {
+                b = new Notification.Builder(this);
+            }
+            Intent open = new Intent(this, MainActivity.class);
+            open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            b.setSmallIcon(android.R.drawable.ic_popup_reminder)
+                    .setContentTitle(title == null ? "The DeskBoard" : title)
+                    .setContentText(text == null ? "" : text)
+                    .setAutoCancel(true)
+                    .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
+            nm.notify(nextNoteId++, b.build());
+        } catch (RuntimeException ignored) {
+            // notifications switched off for the app - the page still shows its own message
+        }
     }
 
     /** Links away from the laptop's page (Trakt, GitHub...) open in the phone's normal browser. */
@@ -206,12 +261,33 @@ public class MainActivity extends Activity {
         super.onResume();
         if (web != null) web.onResume();
         hideBars();
+        holdFastWifi(true);
     }
 
     @Override
     protected void onPause() {
+        holdFastWifi(false);
         if (web != null) web.onPause();
         super.onPause();
+    }
+
+    /** Fast Wi-Fi only while the dashboard is on screen, so it costs no battery in the background. */
+    @SuppressWarnings("deprecation")
+    private void holdFastWifi(boolean on) {
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                if (wm == null) return;
+                int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                wifiLock = wm.createWifiLock(mode, "deskboard:fast-wifi");
+                wifiLock.setReferenceCounted(false);
+            }
+            if (on && !wifiLock.isHeld()) wifiLock.acquire();
+            else if (!on && wifiLock.isHeld()) wifiLock.release();
+        } catch (RuntimeException ignored) {
+            // some phones refuse it - the app still works, just without the faster Wi-Fi
+        }
     }
 
     @Override
