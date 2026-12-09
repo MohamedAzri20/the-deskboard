@@ -590,6 +590,7 @@
     background: #222838; border: 1px solid var(--line); padding: 9px 16px; border-radius: 999px; font-size: 13px; transition: all .3s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translateX(-50%); }
   .lblRow { display: flex; align-items: center; justify-content: space-between; }
+  #volLockBtn.on { background: var(--accent, #7aa8ff); color: #07080c; }
   .lblBtn { border: none; background: rgba(255,255,255,.07); color: var(--text); font-size: 11px; letter-spacing: .04em; text-transform: none;
             padding: 4px 10px; border-radius: 999px; font-weight: 600; }
   #mixSheet { position: fixed; inset: 0; z-index: 46; background: rgba(7,8,12,.85); display: none; align-items: center; justify-content: center; padding: 16px; }
@@ -986,7 +987,9 @@ SOFTWARE.
     <!-- ======== CONTROLS ======== -->
     <section class="page ctl">
       <div class="card" id="volCard">
-        <div class="label lblRow">Sound &amp; screen<button type="button" class="lblBtn" id="mixBtn">Apps &rsaquo;</button></div>
+        <div class="label lblRow">Sound &amp; screen<span><button type="button" class="lblBtn" id="volLockBtn" aria-pressed="false"
+          title="Lock volume: when Teams in your cloud PC turns the laptop volume up, put it back">Lock</button>
+          <button type="button" class="lblBtn" id="mixBtn">Apps &rsaquo;</button></span></div>
         <div class="sl"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
           <input type="range" id="volSlider" min="0" max="100" step="1" value="50" aria-label="Volume"><b id="volNum">--</b></div>
         <div class="sl" id="briRow"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v3h-2zm0 19h2v3h-2zM1 11h3v2H1zm19 0h3v2h-3zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zm12.1 12.1 1.4-1.4 2.1 2.1-1.4 1.4zM4.2 18.4l2.1-2.1 1.4 1.4-2.1 2.1zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1z"/></svg>
@@ -1347,6 +1350,8 @@ SOFTWARE.
     return fetch(api(path), opt).then(function (r) { return r.json().catch(function () { return {}; }); });
   }
   var toastTimer;
+  // a real Android notification - only inside the phone app (the browser version just shows the toast)
+  function phoneNote(title, text) { try { if (window.DeskBoardApp && DeskBoardApp.notify) DeskBoardApp.notify(String(title), String(text || "")); } catch (e) {} }
   function toast(msg) {
     var t = $("toast"); t.textContent = msg; t.classList.add("show");
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove("show"); }, 2200);
@@ -2144,6 +2149,17 @@ SOFTWARE.
   }
   function mixLabel(id) { return id === "_system" ? "Windows alert sounds" : (fcNames[id] || (focusLive.names && focusLive.names[id]) || id.replace(/\.exe$/, "").replace(/^./, function (c) { return c.toUpperCase(); })); }
   var fcNames = {};
+  // Lock volume: the laptop puts the volume back when Teams (cloud PC) raises it; keyboard keys still work
+  function volLockPaint() { var b = $("volLockBtn"), on = !!SET.volume_lock; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    b.innerHTML = ic("lock") + " " + (on ? "Locked" : "Lock"); }
+  $("volLockBtn").addEventListener("click", function () {
+    var want = !SET.volume_lock;
+    post("/api/settings", { volume_lock: want }).then(function (j) {
+      if (j && j.ok) { applySettings(j.settings); volLockPaint();
+        toast(want ? "Volume locked: if Teams turns the volume up, it goes back" : "Volume lock off"); }
+      else toast(j && j.error ? j.error : "Couldn't save on the laptop");
+    }).catch(function () { toast("Couldn't reach the laptop"); });
+  });
   function focusSave(patch, done) {
     post("/api/settings", patch).then(function (j) {
       if (j && j.ok) { applySettings(j.settings); focusPaint(); focusSent = null; focusSync(); done && done(); }
@@ -2281,8 +2297,15 @@ SOFTWARE.
   $("gamesClose").addEventListener("click", function () { $("gamesSheet").classList.remove("show"); });
   $("gamesSheet").addEventListener("click", function (e) { if (e.target.id === "gamesSheet") $("gamesSheet").classList.remove("show"); });
 
-  // ---------- app shortcuts
-  var appsSig = "";
+  // ---------- app shortcuts (the laptop sends each app's real icon; a line icon or letter only if it has none)
+  var appsSig = "", APP_LINE_ICON = { spotify: "music", steam: "gamepad-2", vlc: "clapperboard", "task manager": "activity",
+    settings: "settings", chrome: "globe", edge: "globe", discord: "bell", explorer: "layout-grid" };
+  function appFallback(a) {
+    var f = document.createElement("span"), n = a.games ? "gamepad" : APP_LINE_ICON[(a.name || "").toLowerCase()];
+    f.className = "ic";
+    if (n) f.innerHTML = ic(n); else f.textContent = (a.name || "?").charAt(0).toUpperCase();
+    return f;
+  }
   function renderApps(list) {
     var sig = JSON.stringify(list); if (sig === appsSig) return; appsSig = sig;
     var box = $("apps"); box.textContent = "";
@@ -2290,8 +2313,8 @@ SOFTWARE.
       var b = document.createElement("button"); b.type = "button"; b.className = "app";
       var ic;
       if (a.img) { ic = document.createElement("img"); ic.className = "ic"; ic.alt = ""; ic.src = imgUrl(a.img);
-        imgRetry(ic, a.img, function () { var f = document.createElement("span"); f.className = "ic"; f.textContent = a.icon || a.name.charAt(0); ic.replaceWith(f); }); }
-      else { ic = document.createElement("span"); ic.className = "ic"; ic.textContent = a.icon || a.name.charAt(0); }
+        imgRetry(ic, a.img, function () { ic.replaceWith(appFallback(a)); }); }
+      else ic = appFallback(a);
       var nm = document.createElement("span"); nm.className = "nm"; nm.textContent = a.name;
       b.appendChild(ic); b.appendChild(nm);
       b.addEventListener("click", function () {
@@ -2746,7 +2769,7 @@ SOFTWARE.
     var sig = JSON.stringify(n); if (sig === setSig) return; setSig = sig;
     SET = n; sset("dd_set", sig); applyLayout();
     gamesSig = ""; playSig = ""; if (typeof lastGames !== "undefined") renderGames(lastGames);
-    $("wx")._h = null;
+    $("wx")._h = null; volLockPaint();
   }
   function applyLayout() {
     var keep = layoutDone ? currentPageId() : savedPage;
@@ -2931,7 +2954,10 @@ SOFTWARE.
   function updShow(u) {
     var sig = JSON.stringify(u); if (updLive && sig === updSig) return; updSig = sig; updLive = JSON.parse(sig);
     $("stRailUpd").classList.toggle("updDot", !!u.available); $("setCard").querySelector("b").classList.toggle("updDot", !!u.available);
-    if (u.available && sget("dd_upd_told") !== u.latest) { sset("dd_upd_told", u.latest); toast("Update available: v" + u.latest + " - Settings \u203A Updates"); }
+    if (u.available && sget("dd_upd_told") !== u.latest) {
+      sset("dd_upd_told", u.latest); toast("Update available: v" + u.latest + " - Settings \u203A Updates");
+      phoneNote("Update available: v" + u.latest, "Open Settings \u203A Updates on the dashboard to install it.");
+    }
     if ($("setSheet").classList.contains("show") && stCur === "updates") stRender();
   }
   var updSig = "";
@@ -3258,7 +3284,7 @@ SOFTWARE.
       if ((i.time || "09:00") > hm) return;
       fired[i.id] = key;
       msgShow = { app: "Reminder", title: i.text }; msgUntil = Date.now() + 30000;
-      toast("Reminder: " + i.text); dimmer.classList.remove("on");
+      toast("Reminder: " + i.text); phoneNote("Reminder", i.text); dimmer.classList.remove("on");
       try { if (navigator.vibrate) navigator.vibrate([200, 120, 200]); } catch (e) {}
     });
     for (var id in fired) if (fired[id] < key) delete fired[id];   // forget old ones
@@ -3794,7 +3820,7 @@ SOFTWARE.
   var battHiDone = false, battLoDone = false;
   function battAlert(title) {
     msgShow = { app: "Battery", title: title }; msgUntil = Date.now() + 20000;
-    toast(title); dimmer.classList.remove("on");
+    toast(title); phoneNote("Laptop battery", title); dimmer.classList.remove("on");
     try { if (navigator.vibrate) navigator.vibrate(200); } catch (e) {}
   }
   function checkBattery(sys) {

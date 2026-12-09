@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.3.1"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.3.2"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -933,9 +933,12 @@ def set_volume(level=None, mute=None):
         _speakers = None   # that device went away - use whatever Windows plays on now
         ep = _endpoint()
     if level is not None:
-        ep.SetMasterVolumeLevelScalar(max(0.0, min(1.0, level / 100)), None)
+        level = round(max(0.0, min(100.0, level)))
+        ep.SetMasterVolumeLevelScalar(level / 100, None)
+        VOLWATCH.update(user_level=level, last=level, pending=None)
     if mute is not None:
         ep.SetMute(bool(mute), None)
+    VOLWATCH["user_at"] = time.monotonic()   # a change made from the dashboard, not "something else"
 
 
 @on_audio_thread
@@ -946,6 +949,81 @@ def toggle_mute():
 @on_audio_thread
 def step_volume(delta):
     set_volume(level=round(_endpoint().GetMasterVolumeLevelScalar() * 100) + delta)
+
+
+# ---- volume lock: some apps raise the laptop's main volume by themselves. Teams in a cloud PC (Windows App /
+# Windows 365) is the known one: its sounds play on the laptop through MsTeamsVdi.exe, which turns the volume up for
+# every notification. The watcher logs every change the dashboard didn't make, with the apps that just started
+# playing; with "Lock volume" on it puts the level back - but only when one of LOCK_APPS just started a sound, so the
+# keyboard volume keys and Windows' own slider still work (those changes are kept as your new level).
+LOCK_APPS = re.compile(r"teams|msrdc|vdi|rdclient|windows365|windowsapp", re.I)
+VOLWATCH = {"user_level": None, "user_at": -1e9, "last": None, "dev": None, "active": set(), "started": {}, "pending": None}
+
+
+@on_audio_thread
+def volume_watch_step():
+    if not HAVE_VOLUME:
+        return
+    global _speakers
+    now = time.monotonic()
+    try:
+        ep = _endpoint()
+        level = round(ep.GetMasterVolumeLevelScalar() * 100)
+    except Exception:
+        _speakers = None
+        return
+    active = set()
+    for key, _proc, sess in _mixer_sessions():
+        try:
+            if sess.State == 1:   # playing right now
+                active.add(key)
+        except Exception:
+            pass
+    for key in active - VOLWATCH["active"]:
+        VOLWATCH["started"][key] = now
+    VOLWATCH["active"] = active
+    VOLWATCH["started"] = {k: t for k, t in VOLWATCH["started"].items() if now - t < 10}
+    if _SPK["id"] != VOLWATCH["dev"] or VOLWATCH["last"] is None:   # first look, or another device: its own level
+        VOLWATCH.update(dev=_SPK["id"], last=level, user_level=level, pending=None)
+        return
+    if level != VOLWATCH["last"]:
+        before = VOLWATCH["last"]
+        VOLWATCH["last"] = level
+        if now - VOLWATCH["user_at"] < 2.0:
+            VOLWATCH["user_level"] = level   # made from the dashboard
+        elif VOLWATCH["pending"] is None:
+            VOLWATCH["pending"] = {"from": VOLWATCH["user_level"] if VOLWATCH["user_level"] is not None else before,
+                                   "to": level, "at": now}
+            fresh = sorted(k for k, t in VOLWATCH["started"].items() if now - t <= 3)
+            log(f"[volume] changed by something else: {VOLWATCH['pending']['from']} -> {level}, "
+                f"playing: {', '.join(sorted(active)) or 'nothing'}"
+                + (f", just started: {', '.join(fresh)}" if fresh else ""))
+        else:
+            VOLWATCH["pending"]["to"] = level
+    p = VOLWATCH["pending"]
+    if not p:
+        return
+    if level == p["from"]:   # went back by itself
+        VOLWATCH["pending"] = None
+        return
+    culprit = sorted(k for k, t in VOLWATCH["started"].items() if LOCK_APPS.search(k) and t >= p["at"] - 3)
+    if SETTINGS.get("volume_lock") and p["to"] > p["from"] and culprit:
+        set_volume(level=p["from"])
+        log(f"[volume] lock: put back {p['to']} -> {p['from']} ({', '.join(culprit)})")
+        VOLWATCH["pending"] = None
+    elif now - p["at"] > 1.5:   # nothing to blame: keep it as your new level
+        VOLWATCH.update(user_level=level, pending=None)
+
+
+async def volume_watch_loop():
+    await asyncio.sleep(20)
+    while True:
+        try:
+            await audio_async(volume_watch_step)
+        except Exception as exc:
+            log(f"[volume] watcher: {exc.__class__.__name__}: {exc}")
+            await asyncio.sleep(30)
+        await asyncio.sleep(0.5)
 
 
 def _audio_poll():
@@ -996,7 +1074,7 @@ def mixer_list():
 @on_audio_thread
 def mixer_set(app_id, level=None, muted=None):
     if app_id == "_master":
-        set_volume(level, muted)
+        set_volume(level, muted if muted is not None or level is None else level <= 0)
         return 1
     hit = 0
     for key, _proc, sess in _mixer_sessions():
@@ -1005,6 +1083,8 @@ def mixer_set(app_id, level=None, muted=None):
         vol = sess.SimpleAudioVolume
         if level is not None:
             vol.SetMasterVolume(max(0.0, min(1.0, level / 100)), None)
+            if muted is None:
+                muted = level <= 0   # 0% = really silent; moving it up again unmutes
         if muted is not None:
             vol.SetMute(bool(muted), None)
         hit += 1
@@ -1312,16 +1392,89 @@ def exe_for(target):
     return None
 
 
-def exe_icon_png(exe, out):
+# Microsoft Store apps have picture files instead of a program icon: target -> Store package name
+APPX_ICONS = {"spotify:": "SpotifyAB.SpotifyMusic", "ms-settings:": "windows.immersivecontrolpanel"}
+
+
+def _powershell(script, env_extra, timeout=30):
+    env = {**os.environ, **env_extra}
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+                       env=env, capture_output=True, timeout=timeout,
+                       creationflags=0x08000000 if os.name == "nt" else 0)
+    return r.returncode
+
+
+def _save_png(src, out):
+    from PIL import Image
+    im = Image.open(src).convert("RGBA")
+    if im.width > 128 or im.height > 128:
+        im.thumbnail((128, 128), Image.LANCZOS)
+    im.save(out, "PNG")
+
+
+def _ico_png(path, out):
     from icoextract import IconExtractor
     from PIL import Image
-    im = Image.open(IconExtractor(exe).get_icon(num=0))
+    im = Image.open(IconExtractor(str(path)).get_icon(num=0))
     sizes = im.info.get("sizes") or {im.size}
     im.size = max(sizes)  # the ICO holds several sizes; take the sharpest
     im = im.convert("RGBA")
     if im.width > 128:
         im = im.resize((128, 128), Image.LANCZOS)
     im.save(out, "PNG")
+
+
+def exe_icon_png(exe, out):
+    try:
+        _ico_png(exe, out)
+        return
+    except Exception:
+        pass
+    # Windows' own programs (Task Manager...) keep their full-size icons in C:\Windows\SystemResources\<name>.mun
+    mun = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "SystemResources" / (Path(exe).name + ".mun")
+    try:
+        if mun.is_file():
+            _ico_png(mun, out)
+            return
+    except Exception:
+        pass
+    # last resort: ask Windows for the program's icon (small, but it's the real one)
+    tmp = out.with_suffix(".tmp.png")
+    code = _powershell("Add-Type -AssemblyName System.Drawing; "
+                       "$i = [System.Drawing.Icon]::ExtractAssociatedIcon($env:DD_IN); "
+                       "$i.ToBitmap().Save($env:DD_OUT, [System.Drawing.Imaging.ImageFormat]::Png)",
+                       {"DD_IN": str(exe), "DD_OUT": str(tmp)})
+    if code != 0 or not tmp.is_file():
+        raise FileNotFoundError(f"no icon in {Path(exe).name}")
+    _save_png(tmp, out)
+    tmp.unlink()
+
+
+def appx_icon_png(package, out):
+    """The app's own logo from its Microsoft Store package (the see-through 'unplated' one when there is one)."""
+    tmp = out.with_suffix(".tmp.png")
+    script = r"""
+$p = Get-AppxPackage -Name $env:DD_PKG | Select-Object -First 1
+if (-not $p) { exit 2 }
+[xml]$m = Get-Content -LiteralPath (Join-Path $p.InstallLocation 'AppxManifest.xml')
+$ve = @($m.Package.Applications.Application)[0].VisualElements
+$rel = $ve.Square44x44Logo
+if (-not $rel) { $rel = $ve.Square150x150Logo }
+if (-not $rel) { exit 3 }
+$full = Join-Path $p.InstallLocation $rel
+$base = [IO.Path]::GetFileNameWithoutExtension($full)
+$f = Get-ChildItem -LiteralPath (Split-Path $full) -Filter "$base*.png" |
+     Where-Object { $_.Name -notmatch 'contrast|light' } |
+     Sort-Object @{ e = { $_.Name -match 'unplated' }; Descending = $true }, @{ e = { $_.Length }; Descending = $true } |
+     Select-Object -First 1
+if (-not $f) { exit 4 }
+Copy-Item -LiteralPath $f.FullName -Destination $env:DD_OUT -Force
+"""
+    code = _powershell(script, {"DD_PKG": package, "DD_OUT": str(tmp)})
+    if code != 0 or not tmp.is_file():
+        raise FileNotFoundError(f"no Store app logo (code {code})")
+    _save_png(tmp, out)
+    tmp.unlink()
 
 
 def steam_art(game):
@@ -1360,10 +1513,14 @@ def build_icons(buttons, games):
                 btn_icons[i] = Path(b["icon_file"])
                 continue
             if not out.is_file():
-                exe = exe_for(b["target"])
-                if not exe:
+                exe = exe_for(b["target"]) or (shutil.which(b["target"]) if b["target"].lower().endswith(".exe") else None)
+                appx = next((pkg for pre, pkg in APPX_ICONS.items() if b["target"].startswith(pre)), None)
+                if exe:
+                    exe_icon_png(exe, out)
+                elif appx:
+                    appx_icon_png(appx, out)
+                else:
                     continue
-                exe_icon_png(exe, out)
             btn_icons[i] = out
         except Exception as exc:
             log(f"[icons] {b['name']}: no icon ({type(exc).__name__}: {exc})")
@@ -1764,6 +1921,7 @@ def clean_settings(raw):
             "focus_on": raw.get("focus_on") is True, "focus_notifs": raw.get("focus_notifs") is not False,
             "focus_apps": list(dict.fromkeys(a.strip().lower()[:80] for a in raw.get("focus_apps") if isinstance(a, str) and a.strip()))[:20]
                           if isinstance(raw.get("focus_apps"), list) else [],
+            "volume_lock": raw.get("volume_lock") is True,   # put the volume back when Teams (cloud PC) raises it
             "update_check": raw.get("update_check") is not False,  # look for new versions once a day (only tells you)
             "allow": {k: allow.get(k) is True for k in ALLOW_IDS}}
 
@@ -4654,7 +4812,8 @@ async def api_volume(request):
     if not HAVE_VOLUME:
         return web.json_response({"ok": False, "error": "pycaw not installed"}, status=503)
     try:
-        await audio_async(set_volume, level, False if level > 0 else None)
+        # 0% also mutes: on some devices (Bluetooth, HDMI, some speakers) the lowest level still lets sound through
+        await audio_async(set_volume, level, level <= 0)
         state["volume"] = await audio_async(read_volume)
         return web.json_response({"ok": True})
     except Exception as exc:
@@ -4813,6 +4972,13 @@ async def check_update():
                    url=(asset or {}).get("browser_download_url"),
                    digest=digest[7:].lower() if digest.startswith("sha256:") else None, error=None)
         if _ver(tag) > _ver(APP_VERSION):
+            if TRAY.get("icon") and UPD.get("notified") != tag:   # the Windows app: a notification by the clock too
+                UPD["notified"] = tag
+                try:
+                    TRAY["icon"].notify(f"v{UPD['latest']} is available. On the phone: Settings > Updates > Update now.",
+                                        "The DeskBoard update")
+                except Exception:
+                    pass
             log(f"[update] v{UPD['latest']} is available (this is v{APP_VERSION})"
                 + ("" if UPD["url"] and UPD["digest"] else f" - but it has no {UPDATE_ASSET} with a fingerprint, so it can't install by itself"))
     except Exception as exc:
@@ -4992,7 +5158,7 @@ async def start_background(app):
     start_display_watch()
     if steer_keys()["mode"] == "pad":
         pad_get()  # controller mode was on last time: plug the virtual controller back in
-    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, focus_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop, update_loop)]
+    app["tasks"] = [asyncio.create_task(c()) for c in (heartbeat_loop, input_log_loop, focus_loop, history_loop, today_loop, trakt_loop, system_loop, lhm_loop, media_loop, notif_loop, usb_loop, status_loop, controls_loop, net_loop, spotify_loop, brightness_loop, steering_loop, processes_loop, weather_loop, game_loop, github_loop, alerts_loop, update_loop, volume_watch_loop)]
 
 
 async def stop_background(app):
@@ -5086,6 +5252,9 @@ def message_box(text, title="The DeskBoard"):
         pass
 
 
+TRAY = {"icon": None}
+
+
 def start_tray():
     """Tray icon menu: open, start with Windows, folder, log, help, quit. Only in the app version."""
     if not (FROZEN or "--tray" in sys.argv) or os.name != "nt":
@@ -5138,6 +5307,7 @@ def start_tray():
     )
     icon = pystray.Icon("TheDeskBoard", Image.open(HERE / "icon-192.png"), "The DeskBoard", menu)
     icon.run_detached()
+    TRAY["icon"] = icon
     if FIRST_RUN:
         def welcome():
             time.sleep(2)
