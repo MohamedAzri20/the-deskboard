@@ -26,7 +26,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(grep -oP '^APP_VERSION = "\K[0-9.]+' server.py)
+          # the phone app has its own version: bump android/VERSION only when the phone app itself changes,
+          # so laptop-only updates don't reinstall it on the phone
+          VER=$(tr -d ' \r\n' < android/VERSION)
           IFS=. read -r MA MI PA <<< "$VER"
           CODE=$(( MA * 10000 + MI * 100 + ${PA:-0} ))
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -54,12 +56,15 @@ jobs:
           rm -f build/key.jks
           "$BT/apksigner" verify --print-certs ../TheDeskBoard.apk | grep "SHA-256 digest"
           "$BT/aapt2" dump badging ../TheDeskBoard.apk | grep -E "^(package|sdkVersion|targetSdkVersion|application-label):"
-          ls -l ../TheDeskBoard.apk
+          printf 'versionCode=%s\nversionName=%s\n' "$CODE" "$VER" > ../TheDeskBoard-apk.txt
+          ls -l ../TheDeskBoard.apk; cat ../TheDeskBoard-apk.txt
 
       - uses: actions/upload-artifact@v7
         with:
           name: TheDeskBoard-apk
-          path: TheDeskBoard.apk
+          path: |
+            TheDeskBoard.apk
+            TheDeskBoard-apk.txt
 
       - name: Attach to the release
         if: github.event_name == 'release'
@@ -139,6 +144,7 @@ jobs:
           $p.WaitForExit()
           if (-not (Test-Path "$dir\TheDeskBoard.exe")) { Write-Error "not installed"; exit 1 }
           if (-not (Test-Path "$dir\TheDeskBoard.apk")) { Write-Error "the phone app (TheDeskBoard.apk) wasn't installed"; exit 1 }
+          if (-not (Test-Path "$dir\TheDeskBoard-apk.txt")) { Write-Error "the phone app's version file wasn't installed"; exit 1 }
           # the installer starts the app at the end; wait for it to answer
           $state = $null
           foreach ($i in 1..60) {
