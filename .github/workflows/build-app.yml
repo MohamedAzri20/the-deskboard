@@ -15,9 +15,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -35,9 +35,11 @@ jobs:
           }
 
       - name: Install packages
+        env:
+          VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # vgamepad would otherwise pop up the driver installer and hang the build
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pyinstaller pystray
+          python -m pip install -r requirements.txt pyinstaller pystray vgamepad
 
       - name: App icon
         run: |
@@ -50,6 +52,7 @@ jobs:
           --icon build/icon.ico
           --collect-all winrt
           --collect-all holidays
+          --collect-all vgamepad
           --collect-submodules comtypes
           --collect-submodules pycaw
           --hidden-import pystray._win32
@@ -87,6 +90,8 @@ jobs:
           $fail = @()
           if ($state.update.current -ne "${{ steps.ver.outputs.version }}") { $fail += "wrong version: $($state.update.current)" }
           if (-not $state.update.app) { $fail += "doesn't know it's the app version" }
+          if (-not $state.pad.installed) { $fail += "controller mode (vgamepad) not packaged" }
+          if (-not $state.pad.can_install_driver) { $fail += "controller driver installer not packaged" }
           if ($log -notmatch "media=on") { $fail += "media controls missing (winrt not packaged)" }
           if ($log -notmatch "notifications=on") { $fail += "notifications missing (winrt not packaged)" }
           if ($log -notmatch "\[app\] tray icon ready") { $fail += "no tray icon" }
@@ -103,9 +108,9 @@ jobs:
           Start-Sleep 3
           if (Test-Path "$dir\TheDeskBoard.exe") { $fail += "uninstall left the program behind" }
           if ($fail) { $fail | ForEach-Object { Write-Error $_ }; exit 1 }
-          Write-Host "Smoke test passed: v$($state.update.current), media + notifications + tray + adb download OK, page served, uninstall OK"
+          Write-Host "Smoke test passed: v$($state.update.current), media + notifications + tray + controller + adb download OK, page served, uninstall OK"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: TheDeskBoard-Setup-${{ steps.ver.outputs.version }}
           path: dist-installer/TheDeskBoard-Setup.exe
