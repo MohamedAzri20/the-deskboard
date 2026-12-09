@@ -41,8 +41,14 @@ Source: "..\dashboard.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\sw.js"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\icon-192.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\icon-512.png"; DestDir: "{app}"; Flags: ignoreversion
+; the phone app - offered when a phone is plugged in
+Source: "..\TheDeskBoard.apk"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+[Messages]
+FinishedLabel=The DeskBoard is installed.%n%nNext: plug your Android phone into this laptop with a USB data cable (USB debugging on, unlock the phone). The DeskBoard asks whether to use it, then installs the phone app on it.
+FinishedLabelNoIcons=The DeskBoard is installed.%n%nNext: plug your Android phone into this laptop with a USB data cable (USB debugging on, unlock the phone). The DeskBoard asks whether to use it, then installs the phone app on it.
 
 [Icons]
 Name: "{autoprograms}\The DeskBoard"; Filename: "{app}\TheDeskBoard.exe"
