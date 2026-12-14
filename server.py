@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.3.5"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.3.6"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -4469,7 +4469,7 @@ async def usb_loop():
     log(f"[USB] using {adb}")
     phone_ip = _load_phone_ip()
     phone_serial = _load_phone_serial()
-    last, next_wifi_try, next_search = None, 0.0, 0.0
+    last, next_wifi_try, next_search, tcpip_ok_at = None, 0.0, 0.0, 0.0
     lost_note, search_gap = None, SEARCH_EVERY
     was_linked = False
     while True:
@@ -4521,10 +4521,14 @@ async def usb_loop():
                     phone_ip = m.group(1)
                     _save_phone_ip(phone_ip, phone_serial)
                     log(f"[Wi-Fi] phone's Wi-Fi address is {phone_ip}")
-                # switch on wireless ADB (lasts until the phone restarts)
-                if phone_ip:
-                    _, port = await _adb(adb, "-s", serial, "shell", "getprop service.adb.tcp.port")
-                    if port.strip() != str(ADB_TCP_PORT):
+                # switch on wireless ADB (lasts until the phone restarts). Only when it's certainly off: 'adb tcpip'
+                # restarts the phone's adb, which drops the USB cable connection for a while - a slow or timed-out
+                # answer (phone busy during a game) must never trigger it, nor may it run while Wi-Fi adb is already up.
+                if phone_ip and devs.get(f"{phone_ip}:{ADB_TCP_PORT}") != "device" and time.monotonic() >= tcpip_ok_at:
+                    code, port = await _adb(adb, "-s", serial, "shell", "getprop service.adb.tcp.port", timeout=8)
+                    port = port.strip()
+                    if code == 0 and re.fullmatch(r"-?\d*", port) and port != str(ADB_TCP_PORT):
+                        tcpip_ok_at = time.monotonic() + 600   # at most once every 10 minutes
                         await _adb(adb, "-s", serial, "tcpip", str(ADB_TCP_PORT))
                         log("[Wi-Fi] wireless mode switched on (stays on until the phone restarts)")
                         next_wifi_try = 0.0
@@ -5285,6 +5289,7 @@ def start_tray():
 # is added to the phone page (it gets window.DeskBoard). Updates never touch the addons folder.
 ADDONS_DIR = HERE / "addons"
 ADDON_TASKS = []
+ADDON_ROUTES = []   # add-ons can serve their own pages: ADDON_ROUTES.append(("GET", "/addon/x", handler))
 
 
 def load_addons():
@@ -5326,6 +5331,11 @@ def main():
     app.router.add_get("/manifest.json", manifest)
     app.router.add_get("/sw.js", static_file("sw.js", "application/javascript"))
     app.router.add_get("/addons.js", api_addons_js)
+    for method, path, handler in ADDON_ROUTES:
+        try:
+            app.router.add_route(method, path, handler)
+        except Exception as exc:
+            log(f"[addons] route {method} {path} failed: {exc}")
     app.router.add_get("/icon-192.png", static_file("icon-192.png", "image/png"))
     app.router.add_get("/icon-512.png", static_file("icon-512.png", "image/png"))
     app.router.add_get("/api/art", api_art)
