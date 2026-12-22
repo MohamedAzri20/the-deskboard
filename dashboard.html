@@ -669,7 +669,29 @@
 
 
   /* ================= CARD GRID (a page you arranged yourself; untouched pages keep their built-in layout) */
-  .page.custom { grid-template-columns: repeat(12, minmax(0, 1fr)) !important; grid-template-rows: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; }
+  .page.custom { grid-template-columns: repeat(12, minmax(0, 1fr)) !important; grid-template-rows: repeat(var(--rows, 2), minmax(0, 1fr)); grid-auto-flow: row dense; }
+  /* Home has 3 rows: a card can be 1/3 (.third), 2/3 (.half - the same compact layout as half height) or full */
+  .card.third { padding: 8px 12px; }
+  .card.third .arrBar small { display: none; }
+  .card.third .arrBar { gap: 4px; padding: 4px; }
+  .card.third .arrBar b { display: none; }
+  .card.third .arrBar button { width: 30px; height: 28px; font-size: 14px; }
+  #music.third { gap: 10px; align-items: center; }
+  #music.third .art { width: auto; height: 100%; aspect-ratio: 1; align-self: stretch; font-size: 22px; border-radius: 10px; box-shadow: none; }
+  #music.third .mright { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto 1fr; column-gap: 10px; align-self: stretch; }
+  #music.third .mhead { grid-column: 1; }
+  #music.third .mhead .label { font-size: 10px; }
+  #music.third .spx { display: none !important; }
+  #music.third #mTitle { grid-column: 1; font-size: 14.5px; margin-top: 1px; -webkit-line-clamp: 1; }
+  #music.third #mArtist { grid-column: 1; font-size: 11.5px; margin-top: 0; }
+  #music.third .prog { grid-column: 1 / -1; grid-row: 4; align-self: end; margin-top: 2px; }
+  #music.third #mTimes { display: none; }
+  #music.third .controls { grid-column: 2; grid-row: 1 / 4; align-self: center; gap: 6px; margin: 0; }
+  #music.third .controls button { width: 32px; height: 32px; }
+  #music.third #mPlay { width: 40px; height: 40px; }
+  #music.third .controls .ib { display: none !important; }
+  #notifs.third #nList { margin-top: 6px; gap: 0; }
+  #notifs.third #nList > :not(:first-child) { display: none; }
   .today.custom .todayCol, .today.custom .todayRow { display: contents; }
   .page.custom .card { grid-column: span var(--w, 6); grid-row: span var(--h, 2); order: var(--o, 0); min-height: 0; }
   #arrTop { display: none; position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 60; align-items: center; gap: 8px;
@@ -1375,16 +1397,18 @@ SOFTWARE.
   window.DeskBoard = { ic: function (n) { return ic(n); }, toast: function (m) { toast(m); }, post: function (u, b) { return post(u, b); },
     settings: function () { return SET; }, apply: function (n) { applySettings(n); }, onSettings: function (f) { window.DeskBoard._onSettings.push(f); f(SET); },
     _onSettings: [],
-    // addCard("home", el, "Claude", "activity", [w, h] to start with, [min width full height, min width half height (0 = no half)])
+    // addCard("home", el, "Claude", "activity", [w, h] to start with, min widths: [full, half] height (0 = can't be half),
+    // or on Home (3 rows) [full, 2/3, 1/3]. rows(page) tells which.
+    rows: function (page) { return rowsOf(page); },
     addCard: function (page, el, name, icon, start, min) {
       var sec = document.querySelector(".page." + page);
       if (!sec || !el.id || !GRID_PAGES[page] || GRID_PAGES[page].indexOf(el.id) >= 0) return false;
       if (!el.classList.contains("card")) el.classList.add("card");
       sec.appendChild(el);
       GRID_PAGES[page].push(el.id); (ADDON_GRID[page] = ADDON_GRID[page] || []).push(el.id);
-      GRID_MIN[el.id] = min;
-      GRID_START[page] = fitRows(GRID_START[page].concat([[el.id, start[0], start[1]]]));
-      GRID_MIN[el.id] = min; ST_NAMES[el.id] = [icon, name];
+      if (rowsOf(page) === 3) GRID_MIN3[el.id] = min; else GRID_MIN[el.id] = min;
+      GRID_START[page] = fitRows(GRID_START[page].concat([[el.id, start[0], start[1]]]), page);
+      ST_NAMES[el.id] = [icon, name];
       applyGrid(); return true;
     } };
   function phoneNote(title, text) { try { if (window.DeskBoardApp && DeskBoardApp.notify) DeskBoardApp.notify(String(title), String(text || "")); } catch (e) {} }
@@ -2860,17 +2884,28 @@ SOFTWARE.
   var GRID_PAGES = { home: ["music", "notifs"], today: ["calCard", "todoCard", "relCard", "fxCard", "siteCard"], ctl: ["volCard", "sysCard", "appsCard"] };
   var GRID_NAMES = { home: "Home", today: "Today", ctl: "Controls" };
   // starting point when you first arrange a page = close to its built-in layout (12 columns, 2 rows)
-  var GRID_START = { home: [["music", 7, 2], ["notifs", 5, 2]],
+  var GRID_START = { home: [["music", 7, 3], ["notifs", 5, 3]],
     today: [["calCard", 4, 2], ["todoCard", 4, 2], ["relCard", 4, 1], ["fxCard", 2, 1], ["siteCard", 2, 1]],
     ctl: [["volCard", 4, 2], ["sysCard", 3, 2], ["appsCard", 5, 2]] };
   // Smallest size each card still looks right at (from screenshots of every size): [min width at full height,
   // min width at half height]. 0 = needs full height (the calendar month can't fit in half a screen).
   var GRID_MIN = { music: [6, 7], notifs: [4, 4], calCard: [4, 0], todoCard: [3, 3], relCard: [4, 4], fxCard: [2, 2], siteCard: [2, 2],
     volCard: [4, 5], sysCard: [3, 4], appsCard: [5, 5] };
-  function gridMin(id, h) { var m = GRID_MIN[id] || [2, 2]; return h === 1 ? m[1] : m[0]; }
-  function gridFix(rows) {   // bring an older saved layout up to the minimums (half height not allowed -> full)
+  // Home is 3 rows tall (more, smaller cards); its layouts are saved as "home3" so older 2-row ones don't clash.
+  var GRID_ROWS = { home: 3 };
+  function rowsOf(page) { return GRID_ROWS[page] || 2; }
+  function gkey(page) { return rowsOf(page) === 3 ? page + "3" : page; }
+  // 3-row cards: min width at [full, 2/3, 1/3] height (0 = that height can't fit the card)
+  var GRID_MIN3 = { music: [6, 7, 5], notifs: [4, 4, 4], gameCard: [4, 4, 4] };
+  function gridMin(id, h) {
+    if (GRID_MIN3[id]) return GRID_MIN3[id][3 - h];
+    var m = GRID_MIN[id] || [2, 2]; return h === 1 ? m[1] : m[0];
+  }
+  function maxH(id) { return GRID_MIN3[id] ? 3 : 2; }
+  function gridFix(rows) {   // bring a saved layout up to the minimums (a height the card can't use -> the next taller one)
     return rows.map(function (r) {
-      var h = r[2] === 1 && gridMin(r[0], 1) ? 1 : 2;
+      var top = maxH(r[0]), h = Math.max(1, Math.min(top, r[2] | 0));
+      while (h < top && !gridMin(r[0], h)) h++;
       return [r[0], Math.min(12, Math.max(r[1], gridMin(r[0], h))), h];
     });
   }
@@ -2878,11 +2913,17 @@ SOFTWARE.
   // Add-on cards (window.DeskBoard.addCard) join a page's grid. A page with one always uses the grid (its built-in
   // layout only knows the standard cards), and a saved layout from before the add-on gets it added at the end.
   var ADDON_GRID = {};   // page -> [card ids]
-  function fitRows(rows) {   // still one screen? if not, make cards half height (from the end) until it fits
-    for (var k = rows.length - 1; k >= 0 && gridRowsUsed(rows) > 2; k--) {
-      var r = rows[k];
-      if (r[2] === 2 && gridMin(r[0], 1)) { r[2] = 1; r[1] = Math.max(r[1], gridMin(r[0], 1)); }
-    }
+  function fitRows(rows, page) {   // still one screen? if not, make cards shorter (from the end) until it fits
+    var max = rowsOf(page);
+    for (var pass = 0; pass < 3 && gridRowsUsed(rows) > max; pass++)
+      for (var k = rows.length - 1; k >= 0 && gridRowsUsed(rows) > max; k--) {
+        var r = rows[k];
+        if (r[2] > 1 && gridMin(r[0], r[2] - 1)) { r[2]--; r[1] = Math.max(r[1], gridMin(r[0], r[2])); }
+      }
+    // then give height back where it still fits (first cards first), so no slot is left empty for nothing
+    rows.forEach(function (r) {
+      while (r[2] < maxH(r[0])) { r[2]++; if (gridRowsUsed(rows) > max || !gridMin(r[0], r[2])) { r[2]--; break; } }
+    });
     return rows;
   }
   function withAddons(page, rows) {
@@ -2890,24 +2931,26 @@ SOFTWARE.
     (ADDON_GRID[page] || []).forEach(function (id) {
       if (!rows.some(function (r) { return r[0] === id; })) { rows.push(GRID_START[page].filter(function (r) { return r[0] === id; })[0].slice()); added = true; }
     });
-    return added ? fitRows(rows) : rows;
+    return added ? fitRows(rows, page) : rows;
   }
   function gridRows(page) {
     if (ARR && ARR.page === page) return ARR.rows;
-    if (SET && SET.grid && SET.grid[page]) return gridFix(withAddons(page, JSON.parse(JSON.stringify(SET.grid[page]))));
+    if (SET && SET.grid && SET.grid[gkey(page)]) return gridFix(withAddons(page, JSON.parse(JSON.stringify(SET.grid[gkey(page)]))));
     return (ADDON_GRID[page] || []).length ? gridFix(JSON.parse(JSON.stringify(GRID_START[page]))) : null;
   }
   function applyGrid() {
     Object.keys(GRID_PAGES).forEach(function (page) {
       var sec = pages.querySelector(".page." + page), rows = gridRows(page);
       if (!sec) return;
-      sec.classList.toggle("custom", !!rows);
+      sec.classList.toggle("custom", !!rows); sec.style.setProperty("--rows", rowsOf(page));
+      var three = rowsOf(page) === 3;
       GRID_PAGES[page].concat(page === "home" ? ["gameCard"] : []).forEach(function (id) {
         var el = $(id); if (!el) return;
         var r = rows && rows.filter(function (x) { return x[0] === (id === "gameCard" ? "notifs" : id); })[0];
         if (r) { el.style.setProperty("--w", r[1]); el.style.setProperty("--h", r[2]); el.style.setProperty("--o", rows.indexOf(r)); }
         else { el.style.removeProperty("--w"); el.style.removeProperty("--h"); el.style.removeProperty("--o"); }
-        el.classList.toggle("half", !!r && r[2] === 1);
+        el.classList.toggle("half", !!r && (three ? r[2] === 2 : r[2] === 1));
+        el.classList.toggle("third", !!r && three && r[2] === 1);
       });
     });
     if (ARR) arrBars();
@@ -2928,21 +2971,26 @@ SOFTWARE.
     return used;
   }
   function arrBars() {
-    var fits = gridRowsUsed(ARR.rows) <= 2;
+    var fits = gridRowsUsed(ARR.rows) <= rowsOf(ARR.page), three = rowsOf(ARR.page) === 3;
     $("arrTop").classList.toggle("bad", !fits); $("arrDone").disabled = !fits;
     $("arrName").textContent = fits ? "Arranging " + GRID_NAMES[ARR.page] : "Too big - shrink a card";
     GRID_PAGES[ARR.page].forEach(function (id) {
       var el = $(id), bar = el.querySelector(":scope > .arrBar");
       if (!bar) { bar = document.createElement("div"); bar.className = "arrBar"; el.appendChild(bar); }
       var i = ARR.rows.map(function (r) { return r[0]; }).indexOf(id), r = ARR.rows[i];
-      bar.innerHTML = '<b>' + esc((ST_NAMES[id] || ["", id])[1]) + '</b><small>' + r[1] + '/12 wide · ' + (r[2] === 2 ? "full" : "half") + ' height</small>' +
+      bar.innerHTML = '<b>' + esc((ST_NAMES[id] || ["", id])[1]) + '</b><small>' + r[1] + '/12 wide · ' + (r[2] === maxH(id) ? "full" : three ? r[2] + "/3" : "half") + ' height</small>' +
         '<button type="button" data-a="l" aria-label="Move earlier"' + (i === 0 ? " disabled" : "") + '><svg class="ic" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>' +
         '<button type="button" data-a="r" aria-label="Move later"' + (i === ARR.rows.length - 1 ? " disabled" : "") + '><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>' +
         '<button type="button" data-a="n" aria-label="Narrower"' + (r[1] <= gridMin(id, r[2]) ? " disabled" : "") + '>&minus;</button>' +
         '<button type="button" data-a="w" aria-label="Wider"' + (r[1] >= 12 ? " disabled" : "") + '>+</button>' +
-        '<button type="button" data-a="h" aria-label="Full or half height"' + (r[2] === 2 && !gridMin(id, 1) ? " disabled" : "") + '><svg class="ic" aria-hidden="true"><use href="#i-move-vertical"/></svg></button>';
+        '<button type="button" data-a="h" aria-label="Change height"' + (nextH(id, r[2]) === r[2] ? " disabled" : "") + '><svg class="ic" aria-hidden="true"><use href="#i-move-vertical"/></svg></button>';
       bar.dataset.id = id;
     });
+  }
+  function nextH(id, h) {   // the height button cycles full -> 2/3 -> 1/3 -> full (skipping heights the card can't use)
+    var top = maxH(id);
+    for (var i = 1; i <= top; i++) { var n = ((h - 1 - i) % top + top) % top + 1; if (gridMin(id, n)) return n; }
+    return h;
   }
   document.addEventListener("click", function (e) {
     var b = e.target.closest(".arrBar button"); if (!b || !ARR) return;
@@ -2953,13 +3001,14 @@ SOFTWARE.
     if (b.dataset.a === "n") r[1] = Math.max(gridMin(id, r[2]), r[1] - 1);
     if (b.dataset.a === "w") r[1] = Math.min(12, r[1] + 1);
     if (b.dataset.a === "h") {
-      if (r[2] === 2 && !gridMin(id, 1)) toast((ST_NAMES[id] || ["", "This card"])[1] + " needs the full height");
-      else { r[2] = r[2] === 2 ? 1 : 2; r[1] = Math.max(r[1], gridMin(id, r[2])); }   // half height may need a bit more width
+      var nh = nextH(id, r[2]);
+      if (nh === r[2]) toast((ST_NAMES[id] || ["", "This card"])[1] + " needs the full height");
+      else { r[2] = nh; r[1] = Math.max(r[1], gridMin(id, r[2])); }   // a shorter card may need a bit more width
     }
     applyGrid();
   }, true);
   function arrangeStart(page) {
-    var cur = SET.grid && SET.grid[page];
+    var cur = SET.grid && SET.grid[gkey(page)];
     ARR = { page: page, rows: gridFix(withAddons(page, JSON.parse(JSON.stringify(cur || GRID_START[page])))) };
     $("setSheet").classList.remove("show");
     goPage(page, false);
@@ -2977,7 +3026,7 @@ SOFTWARE.
   }
   function arrangeSave(rows) {
     var grid = JSON.parse(JSON.stringify((SET && SET.grid) || {})), page = ARR.page;
-    if (rows) grid[page] = rows; else delete grid[page];
+    if (rows) grid[gkey(page)] = rows; else delete grid[gkey(page)];
     post("/api/settings", { grid: grid }).then(function (j) {
       if (j && j.ok) { arrangeEnd(); applySettings(j.settings); toast(rows ? GRID_NAMES[page] + " layout saved" : GRID_NAMES[page] + " back to the standard layout"); }
       else toast(j && j.error ? j.error : "Couldn't save on the laptop");

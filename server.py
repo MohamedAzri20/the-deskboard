@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.3.7"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.3.8"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -1741,25 +1741,26 @@ CARD_IDS = ("music", "gameCard", "notifs", "volCard", "sysCard", "appsCard", "ca
             "siteCard")
 ACCENTS = ("blue", "green", "purple", "pink", "orange", "teal", "red")
 # Card grid: which cards each page can arrange (Game mode takes the Notifications card's place while you play)
-GRID_CARDS = {"home": ("music", "notifs"), "today": ("calCard", "todoCard", "relCard", "fxCard", "siteCard"),
+GRID_CARDS = {"home": ("music", "notifs"), "home3": ("music", "notifs"), "today": ("calCard", "todoCard", "relCard", "fxCard", "siteCard"),
               "ctl": ("volCard", "sysCard", "appsCard")}
 ADDON_CARDS = {}   # add-ons' own cards: {page: [card id, ...]} - arranged and hidden like the standard ones
 
 
 def _clean_grid(raw):
-    """{page: [[card, width 2-12 of 12 columns, height 1-2 rows], ...]} - only known cards, each once, all of them."""
+    """{page: [[card, width 2-12 of 12 columns, height 1-2 rows (1-3 for a "...3" page)], ...]} - only known cards, each once."""
     out = {}
     if not isinstance(raw, dict):
         return out
     for page, core in GRID_CARDS.items():
-        allowed = core + tuple(ADDON_CARDS.get(page, ()))
+        allowed = core + tuple(ADDON_CARDS.get(page.rstrip("3"), ()))
+        top = 3 if page.endswith("3") else 2
         rows = raw.get(page)
         if not isinstance(rows, list):
             continue
         seen, clean = set(), []
         for r in rows:
             if (isinstance(r, list) and len(r) == 3 and r[0] in allowed and r[0] not in seen
-                    and type(r[1]) is int and 2 <= r[1] <= 12 and type(r[2]) is int and 1 <= r[2] <= 2):
+                    and type(r[1]) is int and 2 <= r[1] <= 12 and type(r[2]) is int and 1 <= r[2] <= top):
                 seen.add(r[0])
                 clean.append([r[0], r[1], r[2]])
         if seen >= set(core):  # a partial list would lose cards - keep the old layout instead (add-on cards may be missing)
