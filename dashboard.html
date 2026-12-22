@@ -1374,7 +1374,19 @@ SOFTWARE.
   // for add-ons (addons\*.js next to the laptop app): a few helpers, and a callback whenever settings change
   window.DeskBoard = { ic: function (n) { return ic(n); }, toast: function (m) { toast(m); }, post: function (u, b) { return post(u, b); },
     settings: function () { return SET; }, apply: function (n) { applySettings(n); }, onSettings: function (f) { window.DeskBoard._onSettings.push(f); f(SET); },
-    _onSettings: [] };
+    _onSettings: [],
+    // addCard("home", el, "Claude", "activity", [w, h] to start with, [min width full height, min width half height (0 = no half)])
+    addCard: function (page, el, name, icon, start, min) {
+      var sec = document.querySelector(".page." + page);
+      if (!sec || !el.id || !GRID_PAGES[page] || GRID_PAGES[page].indexOf(el.id) >= 0) return false;
+      if (!el.classList.contains("card")) el.classList.add("card");
+      sec.appendChild(el);
+      GRID_PAGES[page].push(el.id); (ADDON_GRID[page] = ADDON_GRID[page] || []).push(el.id);
+      GRID_MIN[el.id] = min;
+      GRID_START[page] = fitRows(GRID_START[page].concat([[el.id, start[0], start[1]]]));
+      GRID_MIN[el.id] = min; ST_NAMES[el.id] = [icon, name];
+      applyGrid(); return true;
+    } };
   function phoneNote(title, text) { try { if (window.DeskBoardApp && DeskBoardApp.notify) DeskBoardApp.notify(String(title), String(text || "")); } catch (e) {} }
   function toast(msg) {
     var t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -2863,7 +2875,28 @@ SOFTWARE.
     });
   }
   var ARR = null;   // {page, rows} while arranging
-  function gridRows(page) { return ARR && ARR.page === page ? ARR.rows : (SET && SET.grid && SET.grid[page] ? gridFix(SET.grid[page]) : null); }
+  // Add-on cards (window.DeskBoard.addCard) join a page's grid. A page with one always uses the grid (its built-in
+  // layout only knows the standard cards), and a saved layout from before the add-on gets it added at the end.
+  var ADDON_GRID = {};   // page -> [card ids]
+  function fitRows(rows) {   // still one screen? if not, make cards half height (from the end) until it fits
+    for (var k = rows.length - 1; k >= 0 && gridRowsUsed(rows) > 2; k--) {
+      var r = rows[k];
+      if (r[2] === 2 && gridMin(r[0], 1)) { r[2] = 1; r[1] = Math.max(r[1], gridMin(r[0], 1)); }
+    }
+    return rows;
+  }
+  function withAddons(page, rows) {
+    var added = false;
+    (ADDON_GRID[page] || []).forEach(function (id) {
+      if (!rows.some(function (r) { return r[0] === id; })) { rows.push(GRID_START[page].filter(function (r) { return r[0] === id; })[0].slice()); added = true; }
+    });
+    return added ? fitRows(rows) : rows;
+  }
+  function gridRows(page) {
+    if (ARR && ARR.page === page) return ARR.rows;
+    if (SET && SET.grid && SET.grid[page]) return gridFix(withAddons(page, JSON.parse(JSON.stringify(SET.grid[page]))));
+    return (ADDON_GRID[page] || []).length ? gridFix(JSON.parse(JSON.stringify(GRID_START[page]))) : null;
+  }
   function applyGrid() {
     Object.keys(GRID_PAGES).forEach(function (page) {
       var sec = pages.querySelector(".page." + page), rows = gridRows(page);
@@ -2927,7 +2960,7 @@ SOFTWARE.
   }, true);
   function arrangeStart(page) {
     var cur = SET.grid && SET.grid[page];
-    ARR = { page: page, rows: gridFix(JSON.parse(JSON.stringify(cur || GRID_START[page]))) };
+    ARR = { page: page, rows: gridFix(withAddons(page, JSON.parse(JSON.stringify(cur || GRID_START[page])))) };
     $("setSheet").classList.remove("show");
     goPage(page, false);
     var sec = pages.querySelector(".page." + page); sec.classList.add("arr");
@@ -3693,9 +3726,9 @@ SOFTWARE.
   }
 
   // ---------- polling
-  var fails = 0, busy = false, uiVersion = null, rtts = [], lanFails = 0, lanCooldown = 0;
+  var fails = 0, busy = false, uiVersion = null, rtts = [], lanFails = 0, lanCooldown = 0, usbSince = 0, lastSwitch = 0;
   function setBase(b) {
-    BASE = b; rtts = []; lanFails = 0;
+    BASE = b; rtts = []; lanFails = 0; lastSwitch = Date.now();
     artVersion = undefined; appsSig = ""; gamesSig = "";          // re-load images through the new route
     if (ws) { try { ws.close(); } catch (e) {} }                  // touchpad reconnects through the new route
   }
@@ -3719,8 +3752,15 @@ SOFTWARE.
     else { pendingState = null; lastRender = Date.now(); render(s); }
     if (s.lan_base) sset("dd_lan", s.lan_base);
     // cable plugged in -> use it; otherwise use the direct Wi-Fi link (faster than ADB over Wi-Fi)
-    var want = s.link && s.link.usb ? "" : (s.lan_base && Date.now() > lanCooldown ? s.lan_base : "");
-    if (want !== BASE) setBase(want);
+    // Each switch reconnects the touchpad and re-loads every picture, which stalls the slow phone - so don't
+    // flip-flop while the cable link is settling (e.g. just after the laptop switches wireless adb on, which
+    // drops the cable for up to a minute): go to the cable only once it has been up for 5 s, and never switch
+    // more than once every 10 s unless the current route has actually failed (see poll's catch).
+    var now = Date.now(), usb = !!(s.link && s.link.usb);
+    usbSince = usb ? (usbSince || now) : 0;
+    var want = usb && (BASE === "" || now - usbSince >= 5000) ? "" : (s.lan_base && now > lanCooldown ? s.lan_base : (usb ? "" : BASE));
+    if (!s.lan_base && !usb) want = "";
+    if (want !== BASE && now - lastSwitch >= 10000) setBase(want);
     if (t0 != null) { rtts.push(performance.now() - t0); if (rtts.length > 5) rtts.shift(); showLatency(); }
   }
   function onPush(d) {   // live update: only the parts that changed
@@ -3753,7 +3793,7 @@ SOFTWARE.
         var liveOk = wsReady && Date.now() - lastPush < 6000;
         if (!liveOk) {
           if (usedBase) { lanFails++; if (lanFails >= 2) { lanFails = 0; lanCooldown = Date.now() + 30000; setBase(""); } }  // Wi-Fi link down -> back to ADB
-          else if (fails >= 1 && sget("dd_lan") && Date.now() > lanCooldown) setBase(sget("dd_lan"));  // ADB link down -> try the Wi-Fi link
+          else if (fails >= 2 && sget("dd_lan") && Date.now() > lanCooldown) setBase(sget("dd_lan"));  // ADB link down (twice) -> try the Wi-Fi link
         }
         if (++fails >= 3) offline("Can't reach your laptop", "Check that the dashboard is running on the laptop and the USB cable is plugged in."); })
       .then(function () { clearTimeout(timer); busy = false; });

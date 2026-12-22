@@ -42,7 +42,7 @@ from pathlib import Path
 import psutil
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
-APP_VERSION = "1.3.6"   # bump this with every GitHub release (the tag is v + this number)
+APP_VERSION = "1.3.7"   # bump this with every GitHub release (the tag is v + this number)
 # Where "Check for updates" looks. If you fork the project and publish your own releases, put YOUR repo here.
 UPDATE_REPO = "MohamedAzri20/the-deskboard"
 PORT = 8765
@@ -1743,6 +1743,7 @@ ACCENTS = ("blue", "green", "purple", "pink", "orange", "teal", "red")
 # Card grid: which cards each page can arrange (Game mode takes the Notifications card's place while you play)
 GRID_CARDS = {"home": ("music", "notifs"), "today": ("calCard", "todoCard", "relCard", "fxCard", "siteCard"),
               "ctl": ("volCard", "sysCard", "appsCard")}
+ADDON_CARDS = {}   # add-ons' own cards: {page: [card id, ...]} - arranged and hidden like the standard ones
 
 
 def _clean_grid(raw):
@@ -1750,7 +1751,8 @@ def _clean_grid(raw):
     out = {}
     if not isinstance(raw, dict):
         return out
-    for page, allowed in GRID_CARDS.items():
+    for page, core in GRID_CARDS.items():
+        allowed = core + tuple(ADDON_CARDS.get(page, ()))
         rows = raw.get(page)
         if not isinstance(rows, list):
             continue
@@ -1760,7 +1762,7 @@ def _clean_grid(raw):
                     and type(r[1]) is int and 2 <= r[1] <= 12 and type(r[2]) is int and 1 <= r[2] <= 2):
                 seen.add(r[0])
                 clean.append([r[0], r[1], r[2]])
-        if seen == set(allowed):  # a partial list would lose cards - keep the old layout instead
+        if seen >= set(core):  # a partial list would lose cards - keep the old layout instead (add-on cards may be missing)
             out[page] = clean
     return out
 FX_CODES = ("", "USD", "EUR", "GBP", "LKR", "INR", "AED", "SAR", "QAR", "AUD", "CAD", "SGD", "JPY", "CNY", "MYR", "PKR",
@@ -1844,7 +1846,7 @@ def clean_settings(raw):
     return {"pages": _order(raw.get("pages"), PAGE_IDS),
             "hidden_pages": [p for p in _subset(raw.get("hidden_pages"), PAGE_IDS) if p != "tools"],  # Settings lives on Tools
             "tools": _order(raw.get("tools"), TOOL_IDS), "hidden_tools": _subset(raw.get("hidden_tools"), TOOL_IDS),
-            "hidden_cards": _subset(raw.get("hidden_cards"), CARD_IDS), "grid": _clean_grid(raw.get("grid")), "hidden_games": sorted(set(games)),
+            "hidden_cards": _subset(raw.get("hidden_cards"), CARD_IDS + tuple(i for ids in ADDON_CARDS.values() for i in ids)), "grid": _clean_grid(raw.get("grid")), "hidden_games": sorted(set(games)),
             "weather": wx, "units": "f" if raw.get("units") == "f" else d["units"],
             "look": raw.get("look") if raw.get("look") in ("glass", "lite", "classic") else d["look"],
             "reduce_motion": raw.get("reduce_motion") is True,
@@ -5021,6 +5023,12 @@ async def install_update_app(url, want, ver):
     folder = HERE / "_update"
     folder.mkdir(exist_ok=True)
     setup = folder / f"TheDeskBoard-Setup-{ver}.exe"
+    for old in folder.glob("TheDeskBoard-Setup-*.exe"):   # keep only the newest installer (they're ~20 MB each)
+        if old != setup:
+            try:
+                old.unlink()
+            except OSError:
+                pass
     setup.write_bytes(data)
     log(f"[update] running the v{ver} installer")
     flags = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
